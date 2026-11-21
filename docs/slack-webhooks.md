@@ -36,6 +36,15 @@ generic webhook, which shows the same way.
 
 ![Alerts from a monitoring bot, firing and resolved, in a room](screenshots/bots.png)
 
+A bot's own address, `https://<your Worker>/rooms/<room id>/<bot key>/messages` (or `/bot/rooms/<room id>/messages` with its key
+as `Authorization: Bearer`), takes its text as HTML, as Campfire's does. To write Markdown there instead, with its links, bold, lists, quotes, code
+and tables, say so with `Content-Type: text/markdown`. Send the file with `--data-binary`, which keeps
+its line breaks, where `-d @file` drops them:
+
+```sh
+curl -H 'Content-Type: text/markdown' --data-binary @brief.md <url>
+```
+
 ## Buttons that act
 
 A Block Kit button with an `action_id` and no `url` acts: a click on it goes to the bot that posted
