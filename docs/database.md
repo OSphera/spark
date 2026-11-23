@@ -715,8 +715,10 @@ Objects, D1 or speed call for something else.
 - **A message's file is part of its row.** Campfire attaches a file to its message through Active
   Storage's `active_storage_attachments`, a table of its own, which on D1 would cost a page of
   messages another round trip. A message has at most one file, so ours keeps it as the message shows
-  it, as JSON in `messages.attachment` (room migration 0029): its key, name, type, size, and an
-  image's width and height. A page of messages reads no other table for it, and its addresses are
+  it, as JSON in `messages.attachment` (room migration 0029): its key, name, type, size, an
+  image's width and height, and a sound's waveform, the 100 levels its uploader's browser works out
+  as the upload starts, which the upload's row in `blobs` keeps in `waveform` until the room posts it
+  (room migration 0088). A page of messages reads no other table for it, and its addresses are
   signed as the page is answered. An upload's row in `blobs` keeps the id the app gave its message
   and, once the room posts it, the message's, so a part sent again answers with the same message.
 - **Spark no longer signs anyone in with Memberful or single sign-on** (OSphera/spark#6). The next
