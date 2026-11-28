@@ -25,3 +25,4 @@ Here `nyllon` is the remote for `NYLLON-SOFTWARE/ember-cloudflare`.
 | 2026-11-20 | `7a236185` | v0.5.0-beta.13 + 17 (PR #471) | `2c865299` | not recorded |
 | 2026-11-22 | `6784948c` | v0.5.0-beta.14 + 9 (PR #496) | `c7b616b6` | 14 files, 22 hunks |
 | 2026-11-22 | `b84acacb` | v0.5.0-beta.15 (the release of the commits above) | merge commit on `main` | none |
+| 2026-11-28 | `f2277062` | v0.6.1 (reviewed from beta.15; nothing taken from 0.6.1 itself, which only redraws Ember's icon) | 22 cherry-picks, `266344f7`..`fcf32ad7` (OSphera/spark#22) | 5 commits: `2a4e56dd`, `c944476c` (agents' imports, docs), `94933b3e` (AI tests Spark deleted), `faa02f6d` (one doc paragraph), `96257b33` (message rows, Spark's tray tests) |
