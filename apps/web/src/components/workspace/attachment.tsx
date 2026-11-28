@@ -1,6 +1,7 @@
 import { isPreviewableSize, isWebImage, MAX_PREVIEW_SIZE, PREVIEW_MAX_HEIGHT, PREVIEW_MAX_WIDTH, type StoredFile } from "@ember/protocol";
 import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Lightbox } from "@/components/lightbox";
+import { usePlayGifs } from "@/lib/play-gifs";
 import type { Size } from "@/lib/previews";
 import { svgDataUrl } from "@/lib/svg-preview";
 import { fileText, languageOf, showsText } from "@/lib/text-preview";
@@ -64,11 +65,13 @@ function shownSize({ width, height }: StoredFile): Size | null {
  * which only a message posted before Ember kept to that limit has a thumbnail of. The picture is at most
  * 480px wide and 640px or 70% of the screen tall, in a box that keeps to those limits, so the box is
  * always the picture's shape. The picture's alt text is the file's name. Given a `still` of a picture
- * that moves, as a GIF's thumbnail is, the still shows in its place where reduced motion is asked for.
+ * that moves, as a GIF's thumbnail is, the still shows in its place where reduced motion is asked for,
+ * and wherever its person has turned off Play GIFs automatically (OSphera/spark#23); the viewer plays it.
  * The viewer is only there while it's open, so a timeline of pictures holds no viewer for each.
  */
 function PicturePreview({ file, src, still }: { file: StoredFile; src: string; still?: string }) {
   const [viewing, setViewing] = useState(false);
+  const plays = usePlayGifs();
   const size = shownSize(file);
   const box: CSSProperties | undefined = size
     ? { width: `min(${size.width / 2}px, 480px, ${size.width / size.height} * 70dvh)`, aspectRatio: `${size.width} / ${size.height}` }
@@ -87,9 +90,9 @@ function PicturePreview({ file, src, still }: { file: StoredFile; src: string; s
         style={box}
       >
         <picture>
-          {still && <source srcSet={still} media="(prefers-reduced-motion: reduce)" />}
+          {still && plays && <source srcSet={still} media="(prefers-reduced-motion: reduce)" />}
           <img
-            src={src}
+            src={still && !plays ? still : src}
             alt={file.name}
             loading="lazy"
             className={cn("block cursor-zoom-in rounded-[10px] border object-contain object-left-top", size ? "size-full" : "max-h-[min(640px,70dvh)] max-w-full")}

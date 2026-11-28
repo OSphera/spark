@@ -39,6 +39,7 @@ import {
   type HuddleSoundChanges,
   type HuddleSounds,
   type HuddleSoundsChanged,
+  type PlayGifsChanged,
   type HuddlesForgotten,
   type HuddlesSaved,
   type HuddlesSettings,
@@ -922,6 +923,11 @@ export async function changeYourAssistant(changes: YourAssistantChanges): Promis
  */
 export async function changeHuddleSounds(changes: HuddleSoundChanges): Promise<HuddleSounds> {
   return (await request<HuddleSoundsChanged>("/api/users/me/huddle-sounds", { method: "PATCH", body: JSON.stringify(changes) })).sounds;
+}
+
+/** Lets GIFs play by themselves for this person, or not, wherever they're signed in (OSphera/spark#23), answering which. */
+export async function changePlayGifs(on: boolean): Promise<boolean> {
+  return (await request<PlayGifsChanged>("/api/users/me/gifs", { method: "PATCH", body: JSON.stringify({ playGifs: on }) })).playGifs;
 }
 
 /**

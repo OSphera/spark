@@ -543,6 +543,8 @@ export interface SidebarRooms {
   blocks: Blocks;
   /** Which of a huddle's sounds they hear. */
   huddleSounds: HuddleSounds;
+  /** Whether GIFs play by themselves for them (OSphera/spark#23). */
+  playGifs: boolean;
   /** The workspace's first room, if they're given the welcome card. */
   invitationRoomId: RoomId | null;
   /** How many open reports an active administrator sees, which leave out the reports of them, or else null. */
@@ -2406,6 +2408,12 @@ const turned = (on: boolean | undefined) => (on === undefined ? null : on ? 1 : 
 const SET_HUDDLE_SOUNDS = `UPDATE users SET huddle_music = coalesce(?2, huddle_music), huddle_chimes = coalesce(?3, huddle_chimes), huddle_ring = coalesce(?4, huddle_ring)
   WHERE id = ?1 AND deleted_at IS NULL RETURNING ${HUDDLE_SOUNDS}`;
 
+/**
+ * Lets GIFs play by themselves for ?1, at ?2 = 1, or not, at 0 (OSphera/spark#23), answering which.
+ * Nothing is kept for someone who has deleted their account.
+ */
+const SET_PLAY_GIFS = `UPDATE users SET play_gifs = ?2 WHERE id = ?1 AND deleted_at IS NULL RETURNING play_gifs`;
+
 /** Pauses ?2's notifications until ?1, an ISO time, or resumes them at null. */
 const PAUSE_NOTIFICATIONS = `UPDATE users SET notifications_paused_until = ?1 WHERE id = ?2`;
 
@@ -2414,10 +2422,11 @@ const PAUSE_NOTIFICATIONS = `UPDATE users SET notifications_paused_until = ?1 WH
  * active administrator who hasn't dismissed it, and which of a huddle's sounds they hear.
  */
 const SIDEBAR_USER = `SELECT favorites_version AS version, blocks_version, role = ${ADMINISTRATOR} AND status = ${ACTIVE} AS administrator,
-    role = ${ADMINISTRATOR} AND status = ${ACTIVE} AND invitation_dismissed_at IS NULL AS invited, ${HUDDLE_SOUNDS}
+    role = ${ADMINISTRATOR} AND status = ${ACTIVE} AND invitation_dismissed_at IS NULL AS invited, ${HUDDLE_SOUNDS}, play_gifs
   FROM users WHERE id = ?`;
 
 interface SidebarUserRow extends HuddleSoundsRow {
+  play_gifs: number;
   version: number;
   blocks_version: number;
   administrator: number;
@@ -4337,6 +4346,7 @@ export class WorkspaceStore {
       huddles: liveHuddlesIn(rows),
       blocks: { userIds: blocked.map((row) => row.blocked_id), version: user?.blocks_version ?? 0 },
       huddleSounds: user ? huddleSoundsOf(user) : ALL_HUDDLE_SOUNDS,
+      playGifs: user ? user.play_gifs !== 0 : true,
       invitationRoomId: user?.invited === 1 ? (original?.id ?? null) : null,
       openReports: reports?.open ?? null,
     };
@@ -4452,6 +4462,15 @@ export class WorkspaceStore {
   async setHuddleSounds(userId: UserId, changes: HuddleSoundChanges): Promise<HuddleSounds | null> {
     const [row] = await this.db.all<HuddleSoundsRow>(SET_HUDDLE_SOUNDS, userId, turned(changes.music), turned(changes.chimes), turned(changes.ring));
     return row ? huddleSoundsOf(row) : null;
+  }
+
+  /**
+   * Lets GIFs play by themselves for someone, or not (OSphera/spark#23), answering which, or null for
+   * nobody, or someone who has deleted their account.
+   */
+  async setPlayGifs(userId: UserId, on: boolean): Promise<boolean | null> {
+    const [row] = await this.db.all<{ play_gifs: number }>(SET_PLAY_GIFS, userId, on ? 1 : 0);
+    return row ? row.play_gifs !== 0 : null;
   }
 
   /**

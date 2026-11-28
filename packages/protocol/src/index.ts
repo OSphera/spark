@@ -413,6 +413,11 @@ export type SectionChoice = SectionId | null | { name: string };
  * they hear, once they've turned one off. It comes with an ETag, and a request whose If-None-Match names
  * it gets 304 Not Modified instead.
  */
+/** What `PATCH /api/users/me/gifs` answers: whether GIFs now play by themselves for this person (OSphera/spark#23). */
+export interface PlayGifsChanged {
+  playGifs: boolean;
+}
+
 export interface Sidebar {
   rooms: SidebarRoom[];
   favorites: Favorites;
@@ -444,6 +449,11 @@ export interface Sidebar {
    * they hear them all. `huddle.sounds` frames keep it current.
    */
   huddleSounds?: HuddleSounds;
+  /**
+   * False once they've turned off Play GIFs automatically on their profile (OSphera/spark#23), left out
+   * while GIFs play by themselves. `gifs.play` frames keep it current.
+   */
+  playGifs?: false;
 }
 
 /**
@@ -1905,6 +1915,8 @@ export type WorkspaceServerFrame =
   | { type: "huddle.answered"; roomId: RoomId }
   /** They've turned one of a huddle's sounds on or off on their profile, in this tab or another: the ones they hear now. */
   | { type: "huddle.sounds"; sounds: HuddleSounds }
+  /** They've turned Play GIFs automatically on or off on their profile, in this tab or another (OSphera/spark#23). */
+  | { type: "gifs.play"; playGifs: boolean }
   /**
    * The huddles the Huddles page lists for a room of theirs have changed: one is over, or one that was
    * goes on after all, has gained or lost a reply, or has had its message deleted. It names none, so the

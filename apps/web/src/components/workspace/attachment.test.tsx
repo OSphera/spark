@@ -2,6 +2,7 @@ import { MAX_PREVIEW_SIZE, type StoredFile } from "@ember/protocol";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlayGifsContext } from "@/lib/play-gifs";
 import { svgDataUrl } from "@/lib/svg-preview";
 import { fileText, MAX_SHOWN_TEXT_SIZE } from "@/lib/text-preview";
 import { Attachment } from "./attachment";
@@ -84,6 +85,19 @@ describe("Image, video and file previews", () => {
     const { container: shown } = render(<Attachment file={large} />);
     expect(screen.getByRole("img", { name: "spin.gif" })).toHaveAttribute("src", large.previewUrl);
     expect(shown.querySelector("source")).not.toBeInTheDocument();
+  });
+
+  it("shows a GIF by its first frame wherever its person has turned off Play GIFs automatically, and plays it in the viewer (OSphera/spark#23)", async () => {
+    const spin = stored("spin.gif", "image/gif", { width: 640, height: 320, byteSize: MAX_PREVIEW_SIZE, previewUrl: "/previews/k1/s1/spin.webp" });
+    const { container } = render(
+      <PlayGifsContext value={false}>
+        <Attachment file={spin} />
+      </PlayGifsContext>,
+    );
+    expect(screen.getByRole("img", { name: "spin.gif" })).toHaveAttribute("src", spin.previewUrl);
+    expect(container.querySelector("source")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "spin.gif" }));
+    expect(screen.getByRole("dialog").querySelector(`img[src="${spin.url}"]`)).toBeInTheDocument();
   });
 
   it("plays a video in place, in its own player (video-player.test.tsx), loading nothing until it's played behind its poster, or its first frame without one", () => {

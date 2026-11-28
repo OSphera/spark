@@ -232,6 +232,7 @@ export type SidebarChange =
   | { type: "join code"; joinCode: string }
   | { type: "invitation dismissed" }
   | { type: "huddle sounds"; sounds: HuddleSounds }
+  | { type: "play gifs"; on: boolean }
   | { type: "reports"; open: number };
 
 /**
@@ -256,6 +257,11 @@ const NO_SIDEBAR: Sidebar = { rooms: [], favorites: { rooms: [], version: 0 }, s
 export type RoomListAction = SidebarChange | { type: "asked" } | { type: "loaded"; list: Sidebar } | { type: "unanswered" };
 
 /** `list` with `sounds` as the ones of a huddle's its person hears, which it leaves out while they hear them all, as the server's does. */
+/** `list` with GIFs playing by themselves for its person, or not, which it leaves out while they do, as the server's does. */
+function withPlayGifs({ playGifs: _, ...list }: Sidebar, on: boolean): Sidebar {
+  return on ? list : { ...list, playGifs: false };
+}
+
 function withHuddleSounds({ huddleSounds: _, ...list }: Sidebar, sounds: HuddleSounds): Sidebar {
   return hearsAllHuddleSounds(sounds) ? list : { ...list, huddleSounds: sounds };
 }
@@ -296,6 +302,8 @@ function changed(list: Sidebar, change: SidebarChange): Sidebar {
       return { ...list, invitation: null };
     case "huddle sounds":
       return withHuddleSounds(list, change.sounds);
+    case "play gifs":
+      return withPlayGifs(list, change.on);
     // Stars come from a star's answer, the socket and the list itself, in whatever order they arrive,
     // so the newest stands.
     case "starred":

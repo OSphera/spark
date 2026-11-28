@@ -2864,7 +2864,7 @@ export class Workspace extends DurableObject<Env> {
   async sidebar(credentials: Credentials): Promise<Sidebar | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
-    const [{ rooms, favorites, sharedOrder, sections, huddles, blocks, huddleSounds, invitationRoomId, openReports }, account] = await Promise.all([
+    const [{ rooms, favorites, sharedOrder, sections, huddles, blocks, huddleSounds, playGifs, invitationRoomId, openReports }, account] = await Promise.all([
       this.store.roomsFor(user.id),
       this.joinableAccount(),
     ]);
@@ -2879,6 +2879,7 @@ export class Workspace extends DurableObject<Env> {
       huddles,
       blocks,
       ...(!hearsAllHuddleSounds(huddleSounds) && { huddleSounds }),
+      ...(!playGifs && { playGifs: false as const }),
       ...(openReports !== null && { openReports }),
     };
   }
@@ -2896,6 +2897,21 @@ export class Workspace extends DurableObject<Env> {
       const sounds = await this.store.setHuddleSounds(user.id, changes);
       if (sounds) this.tell([user.id], { type: "huddle.sounds", sounds });
       return sounds;
+    });
+  }
+
+  /**
+   * Lets GIFs play by themselves for the person `credentials` signs in, or not (OSphera/spark#23),
+   * answering which, or null without a valid session. Every tab of theirs hears which, wherever they're
+   * signed in, one change at a time, as with a huddle's sounds.
+   */
+  async setPlayGifs(credentials: Credentials, on: boolean): Promise<boolean | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return this.oneAtATime(async () => {
+      const playGifs = await this.store.setPlayGifs(user.id, on);
+      if (playGifs !== null) this.tell([user.id], { type: "gifs.play", playGifs });
+      return playGifs;
     });
   }
 

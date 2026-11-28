@@ -95,6 +95,8 @@ function showPage(shown = account, rooms: SidebarRoom[] | null = null, platform:
                   askForRoom={() => answered}
                   huddleSounds={huddleSounds}
                   askForHuddleSounds={() => soundsAnswered}
+                  playGifs={null}
+                  askForPlayGifs={() => () => {}}
                   askForPause={() => onPaused}
                   onSignOut={onSignOut}
                   onDeleteAccount={onDeleteAccount}

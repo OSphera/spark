@@ -591,4 +591,16 @@ describe("Huddle sounds, which each person turns on or off for themselves", () =
     expect(roomListReducer(roomListReducer(loaded, { type: "asked" }), { type: "loaded", list: { ...list, huddleSounds: NO_MUSIC } }).list!.huddleSounds).toEqual(NO_MUSIC);
     expect(roomListReducer(NO_ROOM_LIST, { type: "unanswered" }).list).not.toHaveProperty("huddleSounds");
   });
+
+  it("turns Play GIFs automatically off and on, leaving it out while GIFs play, as the server's list does (OSphera/spark#23)", () => {
+    const still = roomListReducer(loaded, { type: "play gifs", on: false });
+    expect(still.list!.playGifs).toBe(false);
+    expect(still.list!.rooms).toBe(loaded.list!.rooms);
+    const playing = roomListReducer(still, { type: "play gifs", on: true });
+    expect(playing.list).not.toHaveProperty("playGifs");
+    expect(playing.list).toEqual(list);
+    // Saved while a list was on its way, it holds over what the list says.
+    const off = roomListReducer(roomListReducer(loaded, { type: "asked" }), { type: "play gifs", on: false });
+    expect(roomListReducer(off, { type: "loaded", list }).list!.playGifs).toBe(false);
+  });
 });

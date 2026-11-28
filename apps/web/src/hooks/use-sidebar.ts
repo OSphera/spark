@@ -136,6 +136,7 @@ export function useSidebar(
   const roomFrames = useRef({ count: 0, lastOf: new Map<RoomId, number>() });
   // How many of them have said which of a huddle's sounds this person hears.
   const soundFrames = useRef(0);
+  const gifFrames = useRef(0);
   // How many of them have said what became of this person.
   const youFrames = useRef(0);
   const [huddleChanges, huddlesChanged] = useReducer((heard: number) => heard + 1, 0);
@@ -271,6 +272,9 @@ export function useSidebar(
         case "huddle.sounds":
           soundFrames.current++;
           return change({ type: "huddle sounds", sounds: frame.sounds });
+        case "gifs.play":
+          gifFrames.current++;
+          return change({ type: "play gifs", on: frame.playGifs });
         case "huddles.changed":
           return huddlesChanged();
         case "user.updated":
@@ -386,6 +390,17 @@ export function useSidebar(
   }, []);
 
   /**
+   * Called as Play GIFs automatically saves (OSphera/spark#23): what keeps the server's answer, unless
+   * the workspace socket has said since, as askForHuddleSounds does.
+   */
+  const askForPlayGifs = useCallback(() => {
+    const asked = gifFrames.current;
+    return (on: boolean) => {
+      if (gifFrames.current === asked) change({ type: "play gifs", on });
+    };
+  }, []);
+
+  /**
    * Called as this person pauses their notifications, or resumes them: what lists them in the people
    * directory as the server answers, unless the workspace socket has said what became of them since,
    * which the answer could undo, as with a pause ended in another tab just after. The socket brings this
@@ -399,5 +414,5 @@ export function useSidebar(
     };
   }, [update]);
 
-  return { list, answered, change, refresh, askForRoom, askForHuddleSounds, askForYou, active, huddleChanges, reportsHeard };
+  return { list, answered, change, refresh, askForRoom, askForHuddleSounds, askForPlayGifs, askForYou, active, huddleChanges, reportsHeard };
 }

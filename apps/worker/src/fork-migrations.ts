@@ -1,5 +1,6 @@
 import sentVia from "../migrations/pk-0001_sent_via.sql";
 import personalAgents from "../migrations/pk-0002_personal_agents.sql";
+import playGifs from "../migrations/pk-0003_play_gifs.sql";
 import type { Migration } from "./migrations";
 
 // This fork's own migrations, oldest first, which migrations.ts adds to the end of MIGRATIONS.
@@ -9,4 +10,5 @@ import type { Migration } from "./migrations";
 export const FORK_MIGRATIONS: Migration[] = [
   { name: "pk-0001_sent_via.sql", scope: "room", sql: sentVia },
   { name: "pk-0002_personal_agents.sql", scope: "workspace", sql: personalAgents },
+  { name: "pk-0003_play_gifs.sql", scope: "workspace", sql: playGifs },
 ];

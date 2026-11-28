@@ -78,6 +78,7 @@ import {
   type User,
   type UserId,
   type WorkspaceSettings,
+  type PlayGifsChanged,
 } from "@ember/protocol";
 import { agentsName } from "@ember/protocol/agents";
 import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
@@ -825,6 +826,21 @@ async function changeHuddleSounds(request: Request, env: Env): Promise<Response>
 }
 
 /**
+ * `PATCH /api/users/me/gifs`, `{ playGifs }`: lets GIFs play by themselves in messages for the
+ * signed-in person, or not, as the switch on their profile does (OSphera/spark#23), answering which:
+ * 422 for one that's neither true nor false.
+ */
+async function changePlayGifs(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  if (!credentials) return problem(401, "Not signed in");
+  const body = await jsonBodyOf(request);
+  const on = typeof body === "object" && body !== null ? (body as { playGifs?: unknown }).playGifs : undefined;
+  if (typeof on !== "boolean") return problem(422, "playGifs must be true or false");
+  const playGifs = await workspace(env).setPlayGifs(credentials, on);
+  return playGifs === null ? problem(401, "Not signed in") : json({ playGifs } satisfies PlayGifsChanged);
+}
+
+/**
  * `PUT /api/users/me/notifications-pause`, `{ until }`: pauses the signed-in person's notifications until
  * `until`, an ISO time no more than a week on, or resumes them with null, as the rail's Pause
  * notifications does, answering them as the people directory lists them then: 422 for a time that has
@@ -1323,6 +1339,7 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/users/me/profile" && request.method === "PATCH") return () => changeProfile(request, env);
   if (pathname === "/api/users/me" && request.method === "DELETE") return () => deleteAccount(request, env);
   if (pathname === "/api/users/me/huddle-sounds" && request.method === "PATCH") return () => changeHuddleSounds(request, env);
+  if (pathname === "/api/users/me/gifs" && request.method === "PATCH") return () => changePlayGifs(request, env);
   if (pathname === "/api/users/me/notifications-pause" && request.method === "PUT") return () => pauseNotifications(request, env);
   if (pathname === "/api/huddles" && request.method === "GET") return () => pastHuddles(request, env);
   if (pathname === AVATAR_PATH && request.method === "PUT") return () => changeAvatar(request, env);

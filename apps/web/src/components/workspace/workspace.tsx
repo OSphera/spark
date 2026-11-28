@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { searchOfQuery, startingInvolvement, type Account, type AccountDeletion, type Blocks, type DirectRoom, type Favorites, type Me, type Room, type RoomId, type SavedRoomLayout, type SidebarRoom, type SidebarSection, type User, type UserId } from "@ember/protocol";
 import { ALL_HUDDLE_SOUNDS, CAMERAS_OFF, SCREENS_OFF } from "@ember/protocol/huddles";
+import { PlayGifsContext } from "@/lib/play-gifs";
 import { useFlash } from "@/components/flash";
 import { Xmark } from "@/components/icons/iconoir";
 import { MainContent, SkipLink } from "@/components/main-content";
@@ -281,7 +282,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
   const directory = useDirectory();
   // The invitations into huddles that ring in this tab, as the workspace socket brings them and says they're answered.
   const [invitations, changeInvitations] = useReducer(invitationsReducer, NO_INVITATIONS);
-  const { list, answered, change: changeRooms, refresh, askForRoom, askForHuddleSounds, askForYou, active, huddleChanges, reportsHeard: heard } = useSidebar(me, onSessionChanged, directory, accountHeard, shownRoomGone, changeInvitations);
+  const { list, answered, change: changeRooms, refresh, askForRoom, askForHuddleSounds, askForPlayGifs, askForYou, active, huddleChanges, reportsHeard: heard } = useSidebar(me, onSessionChanged, directory, accountHeard, shownRoomGone, changeInvitations);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // New direct message, while it's open, with the link that opened it, which gets focus back, or null
   // when its address did.
@@ -393,6 +394,8 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
   // Which of a huddle's own sounds this person hears, as the switches on their profile leave them, in
   // any of their tabs: the huddle this tab is in, and the next it joins, plays only those.
   const soundsHeard = list?.huddleSounds ?? ALL_HUDDLE_SOUNDS;
+  // Whether GIFs play by themselves, as Play GIFs automatically on their profile leaves it (OSphera/spark#23).
+  const playGifs = list?.playGifs !== false;
   useEffect(() => hearSounds(soundsHeard), [soundsHeard]);
   // An invitation's ring is one of them, which waits for the server's list to say they hear it, and for
   // the people directory to say whether they've paused their notifications, staying quiet while they
@@ -841,6 +844,8 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
             askForRoom={askForRoom}
             huddleSounds={huddlesOn && answered ? soundsHeard : null}
             askForHuddleSounds={askForHuddleSounds}
+            playGifs={answered ? playGifs : null}
+            askForPlayGifs={askForPlayGifs}
             askForPause={askForYou}
             onSignOut={onSignOut}
             onDeleteAccount={onDeleteAccount}
@@ -1079,7 +1084,9 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
               <OpenSearchContext value={openSearch}>
                 <HuddlesContext value={huddles}>
                   <BlockingContext value={blocking}>
-                    <ReportingContext value={openReport}>{layout}</ReportingContext>
+                    <ReportingContext value={openReport}>
+                      <PlayGifsContext value={playGifs}>{layout}</PlayGifsContext>
+                    </ReportingContext>
                   </BlockingContext>
                 </HuddlesContext>
               </OpenSearchContext>
