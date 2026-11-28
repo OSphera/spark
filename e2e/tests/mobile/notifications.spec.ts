@@ -1,6 +1,6 @@
 import type { Sidebar, SidebarRoom } from "@ember/protocol";
 import { allowNotifications, isolateRoom, openRoom, signInAs } from "../../fixtures";
-import { expect, test } from "./fixtures";
+import { expect, SWITCHES, test } from "./fixtures";
 
 const LONG_NAME = "quarterly-planning-and-retrospective-for-the-platform-team";
 
@@ -66,6 +66,7 @@ test.describe("Levels on your profile", () => {
     const list = page.getByRole("list", { name: "Conversation notifications" });
     await expect(list.getByRole("checkbox")).toHaveText(["Notifying about @ mentions", "Notifications are off and room invisible in sidebar", "Notifying about all messages"]);
     await list.scrollIntoViewIfNeeded();
-    await screenIsFine();
+    // The GIFs switch (OSphera/spark#23) sits just above, a dense control as Huddle sounds' are.
+    await screenIsFine({ denseTargets: [SWITCHES] });
   });
 });

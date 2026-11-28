@@ -309,7 +309,8 @@ test("your sign-in link, at the foot of your profile, fits the phone", async ({ 
   const link = page.getByRole("textbox", { name: "Use this link to login automatically on another device" });
   await link.scrollIntoViewIfNeeded();
   await expect(link).toBeInViewport();
-  await screenIsFine();
+  // The GIFs switch (OSphera/spark#23) is in view here, a dense control as Huddle sounds' are.
+  await screenIsFine({ denseTargets: [SWITCHES] });
 });
 
 test("translation buttons, and the list each opens, fit the phone", async ({ page, safeArea, screenIsFine }) => {
