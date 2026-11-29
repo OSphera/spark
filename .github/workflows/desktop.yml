@@ -1,6 +1,6 @@
 name: Desktop
 
-# The desktop app (apps/desktop), which installs and builds apart from Ember's workspace: type-checked,
+# The desktop app (apps/desktop), which installs and builds apart from Spark's workspace: type-checked,
 # tested and packaged on macOS, Windows and Linux whenever it changes, with each system's packages kept
 # for a week. They aren't signed yet (apps/desktop/README.md says how to open them).
 on:
@@ -8,14 +8,14 @@ on:
     branches: [main]
     paths:
       - apps/desktop/**
-      # The flame its pages show, and its icon.
-      - apps/web/public/ember-icon.png
+      # The icon its pages show, and its app icon.
+      - apps/web/public/spark-icon.png
       - apps/web/public/logos/app-icon.png
       - .github/workflows/desktop.yml
   pull_request:
     paths:
       - apps/desktop/**
-      - apps/web/public/ember-icon.png
+      - apps/web/public/spark-icon.png
       - apps/web/public/logos/app-icon.png
       - .github/workflows/desktop.yml
 
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Only in Ember's own repository and on pull requests to it, as CI's jobs.
+  # Only in Ember's own repository, as CI's jobs: Spark has no CI (CONTRIBUTING.md), so this never runs here.
   desktop:
     if: github.repository == 'NYLLON-SOFTWARE/ember-cloudflare'
     strategy:
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: ember-desktop-test-results-${{ runner.os }}
+          name: spark-desktop-test-results-${{ runner.os }}
           path: apps/desktop/test-results
           retention-days: 7
       - name: Package it
@@ -86,7 +86,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v6
         with:
-          name: ember-desktop-${{ runner.os }}
+          name: spark-desktop-${{ runner.os }}
           path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip

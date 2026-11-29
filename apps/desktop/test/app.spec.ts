@@ -19,13 +19,13 @@ test("asks for a site on its first start, says why it can't add one, and opens a
 
   const problem = addSite.getByRole("alert");
   await addSite.getByRole("button", { name: "Add site" }).click();
-  await expect(problem).toHaveText("Type the address you open Ember at, such as chat.example.com.");
+  await expect(problem).toHaveText("Type the address you open Spark at, such as chat.example.com.");
   await addSite.getByLabel("Site address").fill("127.0.0.1:9");
   await addSite.getByRole("button", { name: "Add site" }).click();
   await expect(problem).toHaveText("Couldn't reach 127.0.0.1:9. Check the address, and that you're online.");
   await addSite.getByLabel("Site address").fill(blog.origin);
   await addSite.getByRole("button", { name: "Add site" }).click();
-  await expect(problem).toHaveText(`${new URL(blog.origin).host} isn't an Ember site. Check the address you open Ember at in your browser.`);
+  await expect(problem).toHaveText(`${new URL(blog.origin).host} isn't a Spark site. Check the address you open Spark at in your browser.`);
   await expect(addSite.getByLabel("Site address")).toHaveAttribute("aria-invalid", "true");
 
   // Typed without its scheme, as the address bar shows it, from a page of the site.
@@ -62,7 +62,7 @@ test("stops reading a site's answer once it can't be Ember's, however much more 
     await addSite.getByLabel("Site address").fill(endless.origin);
     await addSite.getByRole("button", { name: "Add site" }).click();
     // Long before the app would stop waiting for the site.
-    await expect(addSite.getByRole("alert")).toHaveText(`${new URL(endless.origin).host} isn't an Ember site. Check the address you open Ember at in your browser.`);
+    await expect(addSite.getByRole("alert")).toHaveText(`${new URL(endless.origin).host} isn't a Spark site. Check the address you open Spark at in your browser.`);
     await expect.poll(() => endless.answering).toBe(0);
   }
 });

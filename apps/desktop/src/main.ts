@@ -24,7 +24,7 @@ if (process.env.EMBER_DESKTOP_USER_DATA) app.setPath("userData", process.env.EMB
 
 // Windows shows the app's notifications as those of the app its installer's shortcut names by the app's id
 // (electron-builder.yml's appId), or of Electron itself while it runs from this folder.
-if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "com.nyllon.ember" : process.execPath);
+if (process.platform === "win32") app.setAppUserModelId(app.isPackaged ? "io.github.osphera.spark" : process.execPath);
 
 registerPagesScheme();
 
@@ -125,7 +125,7 @@ function start(): void {
   app.on("browser-window-focus", showMenu);
   showMenu();
 
-  app.setAboutPanelOptions({ applicationName: "Ember", applicationVersion: app.getVersion(), copyright: "Copyright © 2026 NYLLON LLC" });
+  app.setAboutPanelOptions({ applicationName: "Spark", applicationVersion: app.getVersion(), copyright: "Copyright © 2026 NYLLON LLC" });
   app.on("second-instance", showApp);
   // As a Mac's Dock icon is clicked, or the app opened again.
   app.on("activate", (_event, hasVisibleWindows) => {

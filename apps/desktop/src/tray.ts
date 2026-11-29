@@ -25,7 +25,7 @@ export class AppTray {
 
   constructor(actions: TrayActions) {
     this.#actions = actions;
-    this.#tray.setToolTip("Ember");
+    this.#tray.setToolTip("Spark");
     this.#tray.on("click", () => actions.showApp());
   }
 
@@ -36,7 +36,7 @@ export class AppTray {
       ...(sites.length > 0 ? [{ type: "separator" as const }] : []),
       { label: "Add Site…", click: () => this.#actions.addSite() },
       { type: "separator" },
-      { label: "Quit Ember", role: "quit" },
+      { label: "Quit Spark", role: "quit" },
     ];
     this.#tray.setContextMenu(Menu.buildFromTemplate(template));
   }

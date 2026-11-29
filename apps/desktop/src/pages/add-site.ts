@@ -38,11 +38,11 @@ function messageOf(problem: AddSiteProblem, typed: string): string {
   const host = hostOf(typed);
   switch (problem) {
     case "address":
-      return "Type the address you open Ember at, such as chat.example.com.";
+      return "Type the address you open Spark at, such as chat.example.com.";
     case "unreachable":
       return `Couldn't reach ${host}. Check the address, and that you're online.`;
     case "not-ember":
-      return `${host} isn't an Ember site. Check the address you open Ember at in your browser.`;
+      return `${host} isn't a Spark site. Check the address you open Spark at in your browser.`;
   }
 }
 

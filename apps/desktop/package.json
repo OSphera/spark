@@ -1,16 +1,16 @@
 {
-  "name": "ember-desktop",
-  "productName": "Ember",
-  "desktopName": "ember.desktop",
+  "name": "spark-desktop",
+  "productName": "Spark",
+  "desktopName": "spark.desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Ember's desktop app for Mac, Windows and Linux, which opens each Ember site's own web app",
-  "author": "NYLLON LLC",
+  "description": "Spark's desktop app for Mac, Windows and Linux, which opens each Spark server's own web app",
+  "author": "OSphera",
   "license": "MIT",
-  "homepage": "https://github.com/NYLLON-SOFTWARE/ember-cloudflare/tree/main/apps/desktop",
+  "homepage": "https://github.com/OSphera/spark/tree/main/apps/desktop",
   "repository": {
     "type": "git",
-    "url": "https://github.com/NYLLON-SOFTWARE/ember-cloudflare.git",
+    "url": "https://github.com/OSphera/spark.git",
     "directory": "apps/desktop"
   },
   "type": "module",

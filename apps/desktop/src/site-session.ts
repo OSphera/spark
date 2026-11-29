@@ -74,8 +74,8 @@ async function showWhereToAllow(device: "camera" | "microphone"): Promise<void> 
   const pane = device === "camera" ? "Camera" : "Microphone";
   const { response } = await dialog.showMessageBox({
     type: "info",
-    message: `Ember can't use your ${device}`,
-    detail: `To use it in huddles, turn on Ember in System Settings, under Privacy & Security, then ${pane}.`,
+    message: `Spark can't use your ${device}`,
+    detail: `To use it in huddles, turn on Spark in System Settings, under Privacy & Security, then ${pane}.`,
     buttons: ["Open System Settings", "Not Now"],
     defaultId: 0,
     cancelId: 1,

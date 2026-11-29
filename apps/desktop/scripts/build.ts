@@ -16,4 +16,5 @@ execFileSync(process.execPath, [tsc, "-p", path.join(desktop, "tsconfig.build.js
 for (const file of fs.readdirSync(pages).filter((name) => /\.(html|css)$/.test(name))) {
   fs.copyFileSync(path.join(pages, file), path.join(dist, "pages", file));
 }
-fs.copyFileSync(path.join(desktop, "..", "web", "public", "ember-icon.png"), path.join(dist, "pages", "ember-icon.png"));
+// Spark's icon (OSphera/spark#7), kept under Ember's name in the app so Ember's later changes to its pages pick cleanly.
+fs.copyFileSync(path.join(desktop, "..", "web", "public", "spark-icon.png"), path.join(dist, "pages", "ember-icon.png"));

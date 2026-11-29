@@ -190,7 +190,7 @@ test("keeps an icon in the tray on Windows and Linux, which shows the app, its m
   await app.clickMenu("Sites", "Add Site…");
   await app.add(await app.electron.waitForEvent("window"), birchwood.origin);
   const menu = await app.electron.evaluate(() => (globalThis as unknown as Kept).tray.menu.items.map(({ label, type }) => (type === "separator" ? "—" : label)));
-  expect(menu).toEqual(["Fernwood", "Birchwood", "—", "Add Site…", "—", "Quit Ember"]);
+  expect(menu).toEqual(["Fernwood", "Birchwood", "—", "Add Site…", "—", "Quit Spark"]);
   const clickItem = (label: string) => app.electron.evaluate((_electron, label) => (globalThis as unknown as Kept).tray.menu.items.find((item) => item.label === label)?.click(), label);
 
   // Clicking the icon, once every window's closed, shows the one in front last, Birchwood's, as it was

@@ -8,7 +8,7 @@ export interface MenuActions {
   removeSite(site: Site): void;
 }
 
-const HELP = "https://github.com/NYLLON-SOFTWARE/ember-cloudflare/tree/main/apps/desktop#readme";
+const HELP = "https://github.com/OSphera/spark/tree/main/apps/desktop#readme";
 
 const isMac = process.platform === "darwin";
 
@@ -58,7 +58,7 @@ export function applicationMenu(sites: readonly Site[], shown: Site | undefined,
       ],
     },
     { role: "windowMenu" },
-    { role: "help", submenu: [{ label: "Ember Desktop Help", click: () => void shell.openExternal(HELP) }] },
+    { role: "help", submenu: [{ label: "Spark Desktop Help", click: () => void shell.openExternal(HELP) }] },
   ];
   return Menu.buildFromTemplate(template);
 }
