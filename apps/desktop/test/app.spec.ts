@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fakeElsewhere, fakeEmber, fakeEndless, fakeMemberful, fakeRedirect, fakeSso } from "./fake-sites.ts";
+import { fakeElsewhere, fakeEmber, fakeEndless, fakeRedirect } from "./fake-sites.ts";
 import { expect, test } from "./fixtures.ts";
 
 // When the app keeps a page where it is, opening a link outside or nowhere, Playwright, having seen the
@@ -139,100 +139,6 @@ test("offers to copy a link's email address, as it's written where it can't be d
   }
 });
 
-test("passes through the site's Memberful site to sign in there, and back", async ({ app }) => {
-  const [fernwood, memberful] = [await fakeEmber("Fernwood"), await fakeMemberful()];
-  fernwood.memberful = memberful.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-
-  // A link straight to the Memberful site is somewhere else, like any other.
-  await page.evaluate((oauth) => (location.href = oauth), `${memberful.origin}/oauth`);
-  await expect.poll(() => app.openedOutside()).toEqual([`${memberful.origin}/oauth`]);
-
-  await page.getByRole("link", { name: "Sign in with Memberful" }).click({ force: true });
-  await expect(page).toHaveURL(new RegExp(`^${memberful.origin}/oauth\\?`));
-  await page.getByRole("link", { name: "Terms" }).click({ noWaitAfter: true });
-  await expect.poll(() => app.openedOutside()).toEqual([`${memberful.origin}/oauth`, "https://example.com/terms"]);
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-
-  // Back on its site, the window passes through the Memberful site no more.
-  await page.evaluate((oauth) => (location.href = oauth), `${memberful.origin}/oauth`);
-  await expect.poll(() => app.openedOutside()).toHaveLength(3);
-  expect(page.url()).toBe(`${fernwood.origin}/`);
-});
-
-test("passes through the site's Memberful site as someone connects their account there, and back", async ({ app }) => {
-  const [fernwood, memberful, another] = [await fakeEmber("Fernwood"), await fakeMemberful(), await fakeMemberful()];
-  fernwood.memberful = memberful.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-
-  // The sign-in at another Memberful site than the one the site sends Sign in with Memberful to is somewhere else.
-  const elsewhere = `${another.origin}/oauth?client_id=ember&state=2&site=${encodeURIComponent(fernwood.origin)}`;
-  await page.evaluate((url) => location.assign(url), elsewhere);
-  await expect.poll(() => app.openedOutside()).toEqual([elsewhere]);
-
-  // As the profile's Connect Memberful and the sign-in page's do, the page goes straight to the Memberful site.
-  await page.getByRole("link", { name: "Connect Memberful" }).click({ force: true, noWaitAfter: true });
-  await expect.poll(() => page.url()).toMatch(new RegExp(`^${memberful.origin}/oauth\\?`));
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-  expect(await app.openedOutside()).toEqual([elsewhere]);
-});
-
-test("follows the site's Memberful site on to its custom domain to sign in there, and connect, and back", async ({ app }) => {
-  const [fernwood, memberful] = [await fakeEmber("Fernwood"), await fakeMemberful()];
-  // The address the site has for its Memberful site, which sends every page on to the same page at its custom domain, as Memberful does.
-  const memberfulAddress = await fakeRedirect(memberful.origin);
-  fernwood.memberful = memberfulAddress.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-
-  await page.getByRole("link", { name: "Sign in with Memberful" }).click({ force: true });
-  await expect(page).toHaveURL(new RegExp(`^${memberful.origin}/oauth\\?`));
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-
-  await page.getByRole("link", { name: "Connect Memberful" }).click({ force: true, noWaitAfter: true });
-  await expect.poll(() => page.url()).toMatch(new RegExp(`^${memberful.origin}/oauth\\?`));
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-  expect(await app.openedOutside()).toEqual([]);
-});
-
-test("passes through the site's single sign-on provider to sign in there, and connect, and back", async ({ app }) => {
-  const [fernwood, provider] = [await fakeEmber("Fernwood"), await fakeSso()];
-  fernwood.sso = provider.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-
-  await page.getByRole("link", { name: "Sign in with SSO" }).click({ force: true });
-  await expect(page).toHaveURL(new RegExp(`^${provider.origin}/authorize\\?`));
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-
-  // As the profile's Connect and the sign-in page's do, the page goes straight to the provider.
-  await page.getByRole("link", { name: "Connect SSO" }).click({ force: true, noWaitAfter: true });
-  await expect.poll(() => page.url()).toMatch(new RegExp(`^${provider.origin}/authorize\\?`));
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-  expect(await app.openedOutside()).toEqual([]);
-});
-
-test("drops a sign-in at Memberful once the page moves on as the site says where its own goes", async ({ app }) => {
-  const [fernwood, memberful] = [await fakeEmber("Fernwood"), await fakeMemberful()];
-  fernwood.memberful = memberful.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-
-  const answer = fernwood.holdSignIn();
-  await page.getByRole("link", { name: "Connect Memberful" }).click({ force: true, noWaitAfter: true });
-  await expect.poll(() => fernwood.signInsAsked).toBe(1);
-  // As Ember opens another room, in the same page.
-  await page.evaluate(() => history.pushState(null, "", "/rooms/2"));
-  answer();
-  // Long enough for the window to have opened the sign-in, had it still been wanted.
-  await page.waitForTimeout(500);
-  expect(page.url()).toBe(`${fernwood.origin}/rooms/2`);
-  expect(await app.openedOutside()).toEqual([]);
-});
-
 test("lets the site's own pages use the camera and microphone, and refuses a frame from elsewhere", async ({ app }) => {
   const [fernwood, blog] = [await fakeEmber("Fernwood"), await fakeElsewhere()];
   const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
@@ -323,19 +229,6 @@ test("says when a site can't be reached, and opens it once it can be", async ({ 
   await expect(page.getByText("Check that you're online. The app tries again as soon as you are.")).toBeVisible();
 
   await fernwood.reopen();
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("heading")).toHaveText("Signed out at Fernwood");
-  await expect(page).toHaveURL(`${fernwood.origin}/`);
-});
-
-test("says when the site's Memberful site can't be reached, and tries again from the site", async ({ app }) => {
-  const [fernwood, memberful] = [await fakeEmber("Fernwood"), await fakeMemberful()];
-  fernwood.memberful = memberful.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-  await memberful.close();
-
-  await page.getByRole("link", { name: "Sign in with Memberful" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText(`Can't reach ${new URL(memberful.origin).host}`);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading")).toHaveText("Signed out at Fernwood");
   await expect(page).toHaveURL(`${fernwood.origin}/`);

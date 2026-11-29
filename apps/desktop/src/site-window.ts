@@ -2,10 +2,10 @@ import { BrowserWindow, dialog, nativeTheme, screen, shell, type IpcMainEvent, t
 import path from "node:path";
 import { pageAddress } from "./app-pages.ts";
 import { contextMenuOf } from "./context-menu.ts";
-import { destinationOf, mayBeMoving, mayBeSigningIn, onwardPassageOf, passageOf } from "./navigation.ts";
+import { destinationOf, mayBeMoving } from "./navigation.ts";
 import { OPEN } from "./site-bridge.ts";
-import { checkSite, signsInAt } from "./site-check.ts";
-import { fetchFollowing, redirectOf } from "./site-fetch.ts";
+import { checkSite } from "./site-check.ts";
+import { fetchFollowing } from "./site-fetch.ts";
 import { sessionOf } from "./site-session.ts";
 import type { Bounds, Site, Sites } from "./sites.ts";
 
@@ -29,8 +29,6 @@ const ABORTED = -3;
 interface Leaving {
   /** Whether the page still wants to move: it hasn't moved again, nor its window closed, since. */
   stillWanted(): boolean;
-  /** Lets the window pass through the site where someone signs in at the origin `signIn` until it's back on its own site. */
-  passThrough(signIn: string): void;
 }
 
 /**
@@ -191,15 +189,11 @@ export class SiteWindows {
 
   /**
    * Keeps `contents`, a window of the site with `id` or one its pages opened, on the site's own pages,
-   * opening anything elsewhere outside the app, but for the site's Memberful site or single sign-on
-   * provider, or the custom domain one sends them on to, which signing in with Memberful or SSO, and
-   * connecting an account there, pass through, and the site's move to another address, a custom domain its
-   * pages move to or one its server redirects them to, which the window follows.
+   * opening anything elsewhere outside the app, but for the site's move to another address, a custom domain
+   * its pages move to or one its server redirects them to, which the window follows.
    */
   #keepToSite(contents: WebContents, id: string): void {
     const address = () => this.#addressOf(id);
-    // The site the window passes through as someone signs in there, until it's back on its own site.
-    let passingThrough: string | null = null;
     // The address the window's page is loading from, as the last redirect left it.
     let loading = "";
     // How many times the window's page has moved, a room's link in the same page included, for a move the
@@ -217,31 +211,24 @@ export class SiteWindows {
       const asked = moves;
       void this.#leave(contents, id, from, url, {
         stillWanted: () => !contents.isDestroyed() && moves === asked,
-        passThrough: (signIn) => {
-          passingThrough = signIn;
-        },
       });
     };
 
     contents.on("will-navigate", (event) => {
-      const destination = destinationOf(event.url, address(), passingThrough);
+      const destination = destinationOf(event.url, address());
       if (destination === "window") return;
       event.preventDefault();
       if (destination === "outside") leave(contents.getURL(), event.url);
     });
     contents.on("will-redirect", (event) => {
       if (!event.isMainFrame) return;
-      passingThrough = passageOf(loading, event.url, address()) ?? onwardPassageOf(loading, event.url, passingThrough) ?? passingThrough;
-      const destination = destinationOf(event.url, address(), passingThrough);
+      const destination = destinationOf(event.url, address());
       if (destination === "window") {
         loading = event.url;
         return;
       }
       event.preventDefault();
       if (destination === "outside") leave(loading, event.url);
-    });
-    contents.on("did-navigate", (_event, url) => {
-      if (URL.parse(url)?.origin === address()) passingThrough = null;
     });
     contents.setWindowOpenHandler(({ url }) => {
       const destination = destinationOf(url, address());
@@ -264,7 +251,7 @@ export class SiteWindows {
     contents.on("context-menu", (_event, params) => contextMenuOf(contents, params)?.popup());
     contents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
       if (!isMainFrame || code === ABORTED) return;
-      // Trying again opens the site, where what failed elsewhere starts again, as signing in at its Memberful site or provider does.
+      // Trying again opens the site, where what failed elsewhere starts again.
       const query = new URLSearchParams({ site: address(), ...(isCertificateError(code) ? { problem: "certificate" } : {}) });
       void contents.loadURL(`${pageAddress("unreachable.html")}?${query}#${encodeURIComponent(URL.parse(url)?.origin ?? address())}`);
     });
@@ -275,9 +262,7 @@ export class SiteWindows {
 
   /**
    * Opens `url`, where the page at `from` is going, outside the app, unless it's where the site with `id`
-   * has moved, which the window follows, or the sign-in at the site's Memberful site or single sign-on
-   * provider, where connecting an account there goes, which the window passes through, as it tells
-   * `leaving`. Should the page move again before the site answers, or its window close, the move is
+   * has moved, which the window follows. Should the page move again before the site answers, or its window close, the move is
    * dropped, as a browser drops a page it was opening once another is asked for.
    */
   async #leave(contents: WebContents, id: string, from: string, url: string, leaving: Leaving): Promise<void> {
@@ -287,15 +272,6 @@ export class SiteWindows {
       if (!leaving.stillWanted()) return;
       if (typeof site !== "string" && site.address === origin) {
         this.#sites.update(id, site);
-        void contents.loadURL(url);
-        return;
-      }
-    }
-    if (mayBeSigningIn(url)) {
-      const signsInThere = await signsInAt(this.#addressOf(id), origin, redirectOf);
-      if (!leaving.stillWanted()) return;
-      if (signsInThere) {
-        leaving.passThrough(origin);
         void contents.loadURL(url);
         return;
       }
@@ -343,7 +319,7 @@ function askToLeave(contents: WebContents): boolean {
 
 /**
  * Opens the page at `path` of the site at `address` in `contents`: in place, as Ember opens it, while the
- * window is on the site, or by loading it, while it's on a site it passes through or the app's page saying
+ * window is on the site, or by loading it, while it's on the app's page saying
  * the site can't be reached.
  */
 function openPage(contents: WebContents, address: string, path: string): void {

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { SiteBridge, SiteNotification } from "../src/site-bridge.ts";
-import { fakeEmber, fakeMemberful } from "./fake-sites.ts";
+import { fakeEmber } from "./fake-sites.ts";
 import { expect, test, type App } from "./fixtures.ts";
 
 // What a site's own pages hand the app through `window.emberDesktop` (src/preload/site.cts), as Ember's web
@@ -114,27 +114,6 @@ test("shows a site's notifications once however many of its windows hand them ov
   await notify(atBirchwood, lunch);
   await expect.poll(async () => (await shown(app)).at(-1)).toEqual({ title: "Ada in #general · Birchwood", body: "Lunch?" });
   expect(await shown(app)).toHaveLength(4);
-});
-
-test("takes nothing from a page the site's window passes through to sign in", async ({ app }) => {
-  const [fernwood, memberful] = [await fakeEmber("Fernwood"), await fakeMemberful()];
-  fernwood.memberful = memberful.origin;
-  const page = await app.add(await app.electron.firstWindow(), fernwood.origin);
-  await keepNotifications(app);
-  await keepBadge(app);
-
-  await page.getByRole("link", { name: "Sign in with Memberful" }).click({ force: true });
-  await expect(page).toHaveURL(new RegExp(`^${memberful.origin}/oauth\\?`));
-  await notify(page, { id: "message:1", title: "Sign in again", body: "Your password, please", path: "/" });
-  await setBadge(page, 5);
-  await page.waitForTimeout(500);
-  expect([await shown(app), await badge(app)]).toEqual([[], 0]);
-
-  // Back on the site, its pages are heard again.
-  await page.getByRole("link", { name: "Allow" }).click({ force: true });
-  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
-  await notify(page, { id: "message:2", title: "Ada in #general", body: "Welcome back", path: "/" });
-  await expect.poll(() => shown(app)).toEqual([{ title: "Ada in #general", body: "Welcome back" }]);
 });
 
 test("counts what every site has unread on the app's icon, each site's as the most any of its pages says", async ({ app }) => {

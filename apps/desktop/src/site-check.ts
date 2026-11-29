@@ -1,4 +1,3 @@
-import { passageOf, SIGN_IN_PATHS } from "./navigation.ts";
 import { isSecure } from "./site-address.ts";
 
 /** An Ember site, as checking its address finds it. */
@@ -21,12 +20,6 @@ export interface Answer {
  * as the site's window does.
  */
 export type Fetch = (url: string, init: RequestInit) => Promise<Answer>;
-
-/**
- * Where asking for an address redirects: the full address its answer's Location gives, or null for an
- * answer that doesn't redirect. In the app, it asks through Chromium's network, as the site's window would.
- */
-export type RedirectOf = (url: string, signal: AbortSignal) => Promise<string | null>;
 
 /** Why an address can't be added: nothing answered there, or something other than Ember did. */
 export type SiteProblem = "unreachable" | "not-ember";
@@ -77,30 +70,4 @@ function isBootstrap(body: unknown): body is { account: { name: string; customDo
   if ((setup !== "pending" && setup !== "complete") || typeof version !== "string" || typeof account !== "object" || account === null) return false;
   const { name, customDomain } = account as Record<string, unknown>;
   return typeof name === "string" && (customDomain === undefined || customDomain === null || typeof customDomain === "string");
-}
-
-/**
- * Whether the site at `address` sends Sign in with Memberful or SSO to `origin`, as its Memberful site or
- * single sign-on provider, which it says by redirecting there, as soon as either says so, rather than
- * waiting on the other, which can be slow to answer, as a site is while its provider is down. Neither says
- * so where the site sends them nowhere else, as without Memberful or single sign-on, or while it can't be
- * reached.
- */
-export async function signsInAt(address: string, origin: string, redirectOf: RedirectOf): Promise<boolean> {
-  const answered = new AbortController();
-  const signal = AbortSignal.any([answered.signal, AbortSignal.timeout(PATIENCE_MS)]);
-  const sentThere = SIGN_IN_PATHS.map(async (path) => {
-    const signIn = new URL(path, address).href;
-    const location = await redirectOf(signIn, signal);
-    if (location === null || passageOf(signIn, location, address) !== origin) throw new Error(`${signIn} doesn't sign in at ${origin}`);
-  });
-  try {
-    await Promise.any(sentThere);
-    return true;
-  } catch {
-    return false;
-  } finally {
-    // The other's answer, should it still be coming, no longer matters.
-    answered.abort();
-  }
 }

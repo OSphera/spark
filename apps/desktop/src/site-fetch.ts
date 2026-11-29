@@ -58,22 +58,3 @@ export function fetchFollowing(url: string, init: RequestInit): Promise<Answer> 
     request.end();
   });
 }
-
-/** Where asking for `url` redirects: the address its answer's Location gives, or null for an answer that doesn't redirect. */
-export function redirectOf(url: string, signal: AbortSignal): Promise<string | null> {
-  return new Promise((resolve, reject) => {
-    const request = net.request({ url, redirect: "manual", credentials: "omit" });
-    const answer = (location: string | null) => {
-      resolve(location);
-      request.abort();
-    };
-    request.on("redirect", (_status, _method, location) => answer(location));
-    request.on("response", () => answer(null));
-    request.on("error", reject);
-    signal.addEventListener("abort", () => {
-      reject(signal.reason);
-      request.abort();
-    });
-    request.end();
-  });
-}

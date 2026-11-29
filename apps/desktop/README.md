@@ -28,11 +28,7 @@ removes the one in front, which forgets its address and your sign-in there.
 - As it quits, the app remembers which sites' windows were showing, and where, and shows them again as
   it next starts, the rest out of sight, running.
 - A site's window stays on the site. Links elsewhere open in your browser, email addresses in your
-  email app, and Sign in with Memberful or SSO, and connecting your account there, pass through the
-  site's Memberful site or single sign-on provider, at its custom domain if it has one, and come back.
-  A provider that sends you on to another site to sign in opens that one in your browser instead.
-  Where Memberful emails you a link to sign in, the link opens in your browser rather than the app, so
-  type the code in the same email into the app's window instead. A site that moves to its custom
+  email app. A site that moves to its custom
   domain is followed there. A page of the site that opens in a new tab opens in a window of its own,
   which is the site's too.
 - The site's own pages may use the camera, microphone and speakers for huddles, notifications, the
