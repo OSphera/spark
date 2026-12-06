@@ -41,3 +41,48 @@ The [Slack-compatible webhook](slack-webhooks.md), `/rooms/<room id>/<bot key>/s
 address, since the tools that post to Slack are only given an address. Ember's logs show a key in an
 address as `[FILTERED]`, but Workers Logs record the address before that, so see
 [the security notes](self-hosting.md#security-notes) for keeping them out of a log.
+
+## Writing a body
+
+A message's body is HTML, as Campfire's bot API takes it, whatever the request's `Content-Type` says,
+and Spark sanitizes it on the way in. So a bot that sends plain text meets three surprises:
+
+- **Text in angle brackets vanishes.** `<org-id>` is read as a tag and dropped. Escape `&`, `<` and `>`
+  as `&amp;`, `&lt;` and `&gt;`.
+- **Newlines collapse into spaces.** Send paragraphs as `<p>…</p>`, and a line break inside one as `<br>`.
+  Lists are `<ul>` or `<ol>` with `<li>`, and links are `<a href="https://…">`. `<strong>`, `<em>`,
+  `<code>`, `<pre>` and `<blockquote>` are kept too. Images are not: send a file as `attachment` instead.
+- **A typed `@Name` hails nobody.** It's only text. A mention is the attachment Spark's composer writes,
+  with the person's user id as its `sgid`:
+
+  ```html
+  <action-text-attachment content-type="application/vnd.campfire.mention" sgid="USER_ID"></action-text-attachment>
+  ```
+
+  The server shows the person's name in its place, and stores it as a mention of them, as it does the
+  composer's. A message's `creator.id` is its writer's user id, so a bot learns ids from the messages it reads. A
+  room is mentioned the same way, with `content-type="application/vnd.campfire.room"` and the room's id
+  as its `sgid`.
+
+## Threads
+
+A reply in a thread belongs to its thread's **parent**, the top-level message it was started under.
+
+- **Read a thread** with `GET /bot/rooms/<room id>/messages?thread=<parent id>`: the parent first, then
+  its newest 40 replies, oldest first.
+- **Reply in it** with `POST /bot/rooms/<room id>/messages?thread=<parent id>`. A file posted as a form
+  takes the same parameter.
+- **`?thread=` must name the parent.** A reply has no thread of its own, so naming one answers 404, even
+  when the reply was also sent to the room. The message JSON has no parent field, but a reply's `url`
+  ends in `/threads/<parent id>/@<reply id>`, which names it.
+- **The room's page doesn't show threads.** It marks no message as having replies, and leaves out each
+  reply that wasn't also sent to the room. A bot that reads only the room misses what's said in
+  threads. To follow them, ask `?thread=` of the top-level messages you care about, the newest few say,
+  and keep a cursor for each thread as well as the room's.
+
+A post answers `201` with no body, and the new message's address in `Location`. The id is the last part,
+after the `@`.
+
+[`examples/bot-client/`](../examples/bot-client/) is a small client, Python with only its standard
+library, that does each of these: it writes bodies with real mentions, reads and replies in threads,
+and keeps the cursors.
