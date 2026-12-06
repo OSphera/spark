@@ -18,6 +18,9 @@ import { PUSH_ON } from "@/test-push";
 import { startedWithout } from "./new-direct-dialog";
 import { Workspace, loadPageAhead } from "./workspace";
 
+// Spark: the co-owners panel loads on its own, and room-owners-panel.test.tsx covers it (OSphera/spark#26).
+vi.mock("./room-owners-panel", () => ({ RoomOwnersPanel: () => null }));
+
 vi.mock("@/lib/page", () => ({ loadPage: vi.fn() }));
 // A huddle's own tests join one. Here joining shows the tab as in the huddle, as a test has it.
 vi.mock("@/lib/huddle", () => ({ joinHuddle: vi.fn() }));

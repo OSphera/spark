@@ -10,6 +10,7 @@ import { ApiError, changeRoom, CONFIRM_LEAVE, deleteRoom, fetchRoomSettings, isS
 import type { RoomAnswer } from "@/lib/room-list";
 import { HuddlesContext } from "./huddle-button";
 import { AccessSwitch, CheckMark, RoomForm, withChoice } from "./room-form";
+import { RoomOwnersPanel } from "./room-owners-panel";
 import { workspaceSectionPath } from "./settings-navigation";
 import { PageHeading, Panel, SettingsPage } from "./settings-page";
 import { UnsavedChanges } from "./unsaved-changes";
@@ -274,6 +275,11 @@ export function RoomSettingsPage({ roomId, access, me, askForRoom, onMissing, on
           />
         )}
       </Panel>
+      {settings && (
+        <Panel>
+          <RoomOwnersPanel roomId={roomId} people={settings.people} meId={me.id} onFailed={onFailed} />
+        </Panel>
+      )}
       {settings && (
         <Panel>
           <DownloadMessages roomId={roomId} />

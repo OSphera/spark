@@ -82,6 +82,7 @@ import { ADDRESS_TAG_PREFIX, EVERYONE, OPEN_ROOMS_ONLY, SESSION_TAG_PREFIX, tagg
 import type { HuddleChange, PushedMessage, RoomEvent } from "./room-log";
 import { readersOf, type RoomReaders } from "./search-words";
 import type { ExportedRoom } from "./room-export";
+import { IS_ROOM_OWNER } from "./room-owners-sql";
 
 // The account, its people, their sessions and their rooms, kept by the Workspace in its own SQLite
 // storage or in D1 (see db.ts).
@@ -3244,8 +3245,8 @@ export const NAMESAKES = 5;
 /** The first few people named ?1, by id, with ASCII letters in either case alike, as SQLite's NOCASE compares them. */
 const PEOPLE_NAMED = `SELECT id FROM users WHERE name = ?1 COLLATE NOCASE ORDER BY id LIMIT ${NAMESAKES}`;
 
-/** Whether someone in a room can change it: administrators and the room's creator can. */
-const CAN_ADMINISTER = `(users.role = ${ADMINISTRATOR} OR rooms.creator_id = users.id) AS can_administer`;
+/** Whether someone in a room can change it: administrators, the room's creator and its co-owners (Spark) can. */
+const CAN_ADMINISTER = `(users.role = ${ADMINISTRATOR} OR rooms.creator_id = users.id OR ${IS_ROOM_OWNER}) AS can_administer`;
 
 /** Whether they can turn huddles on or off in it: only administrators can, as a Slack workspace's owners and admins can in a channel. */
 const CAN_CHANGE_HUDDLES = `users.role = ${ADMINISTRATOR} AS can_change_huddles`;

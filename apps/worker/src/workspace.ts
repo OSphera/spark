@@ -137,6 +137,8 @@ import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
 import { botKeyOf, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { agentKeyDigest, KEY_USE_RECORDED_MS, newAgentToken } from "./bots/personal-agent-keys";
 import { PersonalAgentStore, type StoredPersonalAgent } from "./bots/personal-agents-store";
+import { RoomOwnerStore } from "./room-owners-store";
+import type { RoomOwners } from "@ember/protocol/room-owners";
 import { openDb, type Db } from "./db";
 import { alreadyAMemberEmail, emailDomainLinkEmail, invitationEmail, passwordResetCodeEmail, testEmail } from "./emails";
 import { guestSignIn, type Env } from "./env";
@@ -1012,6 +1014,7 @@ export class Workspace extends DurableObject<Env> {
   private readonly db: Db;
   private readonly store: WorkspaceStore;
   private readonly agentStore: PersonalAgentStore;
+  private readonly roomOwnerStore: RoomOwnerStore;
   private readonly outside: OutsideStore;
   private readonly reports: ReportStore;
   private readonly sessions = new SessionCache<StoredSession>(CACHED_SESSIONS);
@@ -1083,6 +1086,7 @@ export class Workspace extends DurableObject<Env> {
     this.store = new WorkspaceStore(this.db);
     this.outside = new OutsideStore(this.db);
     this.agentStore = new PersonalAgentStore(this.db);
+    this.roomOwnerStore = new RoomOwnerStore(this.db);
     this.reports = new ReportStore(this.db);
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
@@ -3815,6 +3819,38 @@ export class Workspace extends DurableObject<Env> {
   private async shownBotSettings(bot: StoredBotSettings): Promise<BotSettings> {
     const [shown] = await this.shownBots([bot]);
     return { ...shown!, webhookUrl: bot.webhookUrl, pickedRooms: bot.pickedRooms };
+  }
+
+  // Room co-owners (OSphera/spark#26, room-owners-store.ts): members named to change a room as its creator can.
+
+  /**
+   * Room `roomId`'s owners, as the person `credentials` signs in sees them: "not found" unless they're in
+   * it and it isn't a DM, or null without a valid session.
+   */
+  async roomOwners(credentials: Credentials, roomId: RoomId): Promise<RoomOwners | "not found" | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return (await this.roomOwnerStore.owners(roomId, user.id)) ?? "not found";
+  }
+
+  /**
+   * Makes `ids` room `roomId`'s co-owners, and nobody else, as the person `credentials` signs in, answering
+   * its owners then: "not found" as for its owners, "forbidden" unless they can change the room, the ids
+   * that can't be co-owners when some can't (not people in the room), or null without a valid session.
+   * Naming its creator changes nothing, as they own it already.
+   */
+  async setRoomOwners(credentials: Credentials, roomId: RoomId, ids: UserId[]): Promise<RoomOwners | "not found" | "forbidden" | UserId[] | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return this.oneAtATime(async () => {
+      const before = await this.roomOwnerStore.owners(roomId, user.id);
+      if (!before) return "not found";
+      if (!before.canChange) return "forbidden";
+      const refused = await this.roomOwnerStore.unnameable(roomId, ids);
+      if (refused.length > 0) return refused;
+      await this.roomOwnerStore.setOwners(roomId, ids, user.id, new Date().toISOString());
+      return (await this.roomOwnerStore.owners(roomId, user.id)) ?? "not found";
+    });
   }
 
   // Personal agents: the agents people make for themselves on their profile (bots/personal-agents.ts).

@@ -43,6 +43,7 @@ const TABLES: Record<Exclude<Scope, "search">, string[]> = {
     "push_subscriptions",
     "recent_searches",
     "reports",
+    "room_owners",
     "rooms",
     "searches",
     "sections",

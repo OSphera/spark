@@ -132,6 +132,7 @@ import type {
 import type { EveryonesAgents, PersonalAgentAnswer, PersonalAgentLimit } from "@ember/protocol/personal-agents";
 import type { OutsideAiSettings, OutsideAnswer, OutsideAnswered, OutsideAsk, OutsideAsked, OutsideScope, YourOutsideAi } from "@ember/protocol/outside";
 import type { HandledReports, NewReport, Report, ReportHandling, ReportOutcome, Reports } from "@ember/protocol/reports";
+import type { RoomOwners, RoomOwnersChange } from "@ember/protocol/room-owners";
 import type { LogoVariants } from "@/lib/previews";
 
 // The session lives in an HttpOnly cookie, which the browser sends with every request and socket,
@@ -1237,4 +1238,14 @@ export function forgetStoredSession(): void {
   } catch {
     // Private windows can refuse storage, and then there's nothing to forget.
   }
+}
+
+/** A room's owners as you see them (OSphera/spark#26). */
+export async function fetchRoomOwners(roomId: RoomId): Promise<RoomOwners> {
+  return request<RoomOwners>(`/api/rooms/${encodeURIComponent(roomId)}/owners`);
+}
+
+/** Makes `owners` a room's co-owners, and nobody else (OSphera/spark#26), answering its owners then. */
+export async function changeRoomOwners(roomId: RoomId, owners: UserId[]): Promise<RoomOwners> {
+  return request<RoomOwners>(`/api/rooms/${encodeURIComponent(roomId)}/owners`, { method: "PUT", body: JSON.stringify({ owners } satisfies RoomOwnersChange) });
 }

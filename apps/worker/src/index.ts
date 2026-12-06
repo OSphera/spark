@@ -109,6 +109,7 @@ import { avatarTokenOf, showAvatar, storeAvatar } from "./avatars";
 import type { BanProblem } from "./bans";
 import { BodyTooLarge, jsonBodyOf } from "./bodies";
 import { botPage, changeBot, createBot, deleteBot, listBots, resetBotKey, showBot } from "./bots/accounts";
+import { roomOwnersRoute } from "./room-owners";
 import { changeYourAgentPicture, createYourAgent, deleteYourAgent, listEveryonesAgents, listYourAgents, placeAgent, removeYourAgentPicture, rekeyYourAgent, renameYourAgent, setAgentLimit, turnOffAgent } from "./bots/personal-agents";
 import { botAction, exception, isBotPath, isKeylessBotRequest, withoutBotKeys } from "./bots/api";
 import { ADDRESS_HEADER, AUTHORIZED_AT_HEADER, BANNED_HEADER, HUDDLE_HEADER, ROOM_HEADER, SESSION_HEADER, USER_HEADER } from "./chat-room";
@@ -1400,6 +1401,8 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
     return () => (isRoomId(huddleInvitation[1]!) ? answerHuddleInvitation(request, env, huddleInvitation[1]!) : problem(404, ROOM_NOT_FOUND));
   const notifiedBy = pathname.match(/^\/api\/rooms\/([^/]+)\/notified$/);
   if (notifiedBy && request.method === "GET") return () => (isRoomId(notifiedBy[1]!) ? notified(request, env, notifiedBy[1]!) : problem(404, ROOM_NOT_FOUND));
+  const owners = roomOwnersRoute(request, env, pathname); // Spark: a room's co-owners (OSphera/spark#26)
+  if (owners) return owners;
   const settings = pathname.match(/^\/api\/rooms\/([^/]+)\/settings$/);
   if (settings && request.method === "GET") return () => (isRoomId(settings[1]!) ? roomSettings(request, env, settings[1]!) : problem(404, ROOM_NOT_FOUND));
   const roomExport = pathname.match(/^\/api\/rooms\/([^/]+)\/export$/);

@@ -12,6 +12,9 @@ import { HuddlesContext, type Huddles } from "./huddle-button";
 import { CHANNEL_MENTIONS_ALLOWED, CHANNEL_MENTIONS_NOT_ALLOWED, HUDDLE_ENDS, HUDDLES_ALLOWED, HUDDLES_NOT_ALLOWED } from "./room-form";
 import { CONFIRM_DELETE, RoomSettingsPage } from "./room-settings-page";
 
+// Spark: the co-owners panel loads on its own, and room-owners-panel.test.tsx covers it (OSphera/spark#26).
+vi.mock("./room-owners-panel", () => ({ RoomOwnersPanel: () => null }));
+
 const ada = { id: "u1", name: "Ada Lovelace", administrator: false };
 const grace = { id: "u2", name: "Grace Hopper" };
 const linus = { id: "u3", name: "Linus Torvalds" };
