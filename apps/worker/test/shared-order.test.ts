@@ -223,7 +223,7 @@ describe("Shared room order", () => {
     const design = await createRoom("Design");
     // Rooms the administrator isn't in, which another administrator could have ordered, fill it.
     await workspaceSql(`WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${MAX_SHARED_ORDER - 1})
-      INSERT INTO rooms (id, kind, name, created_at, updated_at, shared_position) SELECT 'filler-' || i, 'closed', 'Filler', 'now', 'now', i FROM n`);
+      INSERT INTO rooms (id, kind, name, created_at, updated_at, shared_position) SELECT 'filler-' || i, 'closed', 'Filler ' || i, 'now', 'now', i FROM n`);
 
     expect((await order(administrator, [design.id])).status).toBe(403);
     expect((await stored()).length).toBe(MAX_SHARED_ORDER);

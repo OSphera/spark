@@ -149,6 +149,7 @@ import { unfurlLink } from "./unfurl";
 import { isFromUnsupportedBrowser, unsupportedBrowserPage } from "./unsupported-browser";
 import { platformOf } from "./user-agent";
 import { versionOf } from "./version";
+import { ROOM_NAME_TAKEN } from "./room-names";
 import {
   ACCOUNT_BEFORE_SETUP,
   CREDENTIALS_HEADER,
@@ -969,6 +970,7 @@ async function createRoom(request: Request, env: Env): Promise<Response> {
   const created = await workspace(env).createRoom(credentials, room);
   if (!created) return problem(401, "Not signed in");
   if (created === "blocked words") return problem(422, BLOCKED_WORDS_REFUSED);
+  if (created === "name taken") return problem(409, ROOM_NAME_TAKEN);
   if (created === "forbidden") return problem(403, ROOM_CREATION_FORBIDDEN);
   return typeof created === "string" ? sectionRefused(created) : json({ room: created }, { status: 201 });
 }
@@ -1101,6 +1103,7 @@ async function changeRoom(request: Request, env: Env, roomId: RoomId): Promise<R
   if (room === "administrators only") return problem(403, "Only administrators can turn huddles on or off in a room");
   if (room === "mentions administrators only") return problem(403, "Only administrators can turn @channel, @here and @everyone on or off in a room");
   if (room === "blocked words") return problem(422, BLOCKED_WORDS_REFUSED);
+  if (room === "name taken") return problem(409, ROOM_NAME_TAKEN);
   if (typeof room === "string") return sectionRefused(room);
   return typeof changes === "string" ? problem(422, changes) : json({ room });
 }

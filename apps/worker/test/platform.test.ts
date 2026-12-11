@@ -348,7 +348,7 @@ describe("Supported browsers", () => {
 
   it("never checks /api/health or a room's live connection", async () => {
     expect(await (await api("/api/health", as(OLD_CHROME))).json()).toMatchObject({ ok: true });
-    const room = await freshRoom("lobby");
+    const room = await freshRoom("lobby 2");
     const { cookie } = await signIn("Ada");
     const socket = await api(`/api/rooms/${room}/socket`, as(OLD_CHROME, upgrade(cookie)));
     expect(socket.status).toBe(101);

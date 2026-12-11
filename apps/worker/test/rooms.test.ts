@@ -63,7 +63,7 @@ describe("Open rooms everyone is in", () => {
 
   it("never adds deactivated people", async () => {
     const former = await deactivatedPerson("Former");
-    const room = await createRoom("Design");
+    const room = await createRoom("Design team");
     expect((await membersOf(room.id)).map((m) => m.user_id)).not.toContain(former);
   });
 
@@ -103,9 +103,9 @@ describe("New rooms go last", () => {
   });
 
   it("lists the open rooms someone's put in as they join in the order they were made", async () => {
-    const zulu = await createRoom("Zulu");
+    const zulu = await createRoom("Zulu 2");
     await later();
-    const annex = await createRoom("Annex");
+    const annex = await createRoom("Annex 2");
     expect(await listed(await signIn("Grace"), annex.id, zulu.id)).toEqual([zulu, annex].map(listedRoom));
   });
 
@@ -122,9 +122,9 @@ describe("New rooms go last", () => {
 
   it("lists a private room opened to everyone last for the people it puts in", async () => {
     const [ada, grace] = [await signIn("Ada"), await signIn("Grace")];
-    const earlier = await createRoom("Earlier", { closedTo: [ada.user.id], as: ada });
+    const earlier = await createRoom("Earlier 2", { closedTo: [ada.user.id], as: ada });
     await later();
-    const since = await createRoom("Since");
+    const since = await createRoom("Since 2");
     await later();
     await change(earlier.id, ada, { kind: "open" });
     const opened = { ...earlier, kind: "open" as const };
@@ -146,7 +146,7 @@ describe("Only members see a room", () => {
 
   it("lists only the rooms someone is in", async () => {
     const [ada, grace] = [await signIn("Ada"), await signIn("Grace")];
-    const room = await createRoom("Leads", { closedTo: [ada.user.id] });
+    const room = await createRoom("Leads 2", { closedTo: [ada.user.id] });
     expect(await listed(ada, room.id)).toEqual([listedRoom(room)]);
     expect(await listed(grace, room.id)).toEqual([]);
   });
@@ -167,10 +167,10 @@ describe("Create an open room", () => {
     const response = await api("/api/rooms", {
       method: "POST",
       headers: { Cookie: (await signIn("Ada")).cookie },
-      body: JSON.stringify({ kind: "open", name: "  Design  " }),
+      body: JSON.stringify({ kind: "open", name: "  Review  " }),
     });
     expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ room: { id: expect.any(String), kind: "open", name: "Design", icon: null } });
+    expect(await response.json()).toEqual({ room: { id: expect.any(String), kind: "open", name: "Review", icon: null } });
   });
 
   it("refuses requests without a session, from other sites, or that don't say what to make", async () => {
@@ -191,7 +191,7 @@ describe("Create a private room", () => {
   it("puts just the people it names in a closed room, whatever their status, and skips ids nobody has", async () => {
     const [ada, grace] = [await signIn("Ada"), await signIn("Grace")];
     const former = await deactivatedPerson("Former");
-    const room = await createRoom("Leads", { closedTo: [ada.user.id, former, "nobody", ada.user.id], as: grace });
+    const room = await createRoom("Leads 3", { closedTo: [ada.user.id, former, "nobody", ada.user.id], as: grace });
 
     expect(room.kind).toBe("closed");
     // The creator isn't added unless they're named, whose form names them itself.
@@ -200,7 +200,7 @@ describe("Create a private room", () => {
   });
 
   it("isn't joined by people who sign in later", async () => {
-    const room = await createRoom("Leads", { closedTo: [] });
+    const room = await createRoom("Leads 4", { closedTo: [] });
     expect(await listed(await signIn("Grace"), room.id)).toEqual([]);
   });
 });

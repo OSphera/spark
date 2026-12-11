@@ -138,6 +138,7 @@ import { botKeyOf, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { agentKeyDigest, KEY_USE_RECORDED_MS, newAgentToken } from "./bots/personal-agent-keys";
 import { PersonalAgentStore, type StoredPersonalAgent } from "./bots/personal-agents-store";
 import { RoomOwnerStore } from "./room-owners-store";
+import { roomNameTaken } from "./room-names";
 import type { RoomOwners } from "@ember/protocol/room-owners";
 import { openDb, type Db } from "./db";
 import { alreadyAMemberEmail, emailDomainLinkEmail, invitationEmail, passwordResetCodeEmail, testEmail } from "./emails";
@@ -3372,12 +3373,14 @@ export class Workspace extends DurableObject<Env> {
    * Blocked words keeps out, why the section is refused, or null without a valid session. Everyone it
    * puts in sees it in their sidebars at once, under its section, and nobody else hears of it.
    */
-  async createRoom(credentials: Credentials, room: NewRoom): Promise<SharedRoom | "forbidden" | "blocked words" | SectionRefusal | null> {
+  async createRoom(credentials: Credentials, room: NewRoom): Promise<SharedRoom | "forbidden" | "blocked words" | "name taken" | SectionRefusal | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     return this.oneAtATime(async () => {
       if (!(await this.mayCreateRoomsAs(user.id))) return "forbidden";
       if (await this.hasBlockedWord(room.name)) return "blocked words";
+      // Spark: one room to a name (room-names.ts, OSphera/spark#28).
+      if (await roomNameTaken(this.db, room.name, null)) return "name taken";
       const chosen = room.section === undefined ? null : await this.chosenSection(room.section, user.id);
       if (typeof chosen === "string") return chosen;
       const created: SharedRoom = { id: sortableId(), kind: room.kind, name: room.name, icon: room.icon || null };
@@ -5288,7 +5291,7 @@ export class Workspace extends DurableObject<Env> {
     credentials: Credentials,
     roomId: RoomId,
     changes: RoomChanges,
-  ): Promise<SharedRoom | "not found" | "forbidden" | "administrators only" | "mentions administrators only" | "blocked words" | SectionRefusal | null> {
+  ): Promise<SharedRoom | "not found" | "forbidden" | "administrators only" | "mentions administrators only" | "blocked words" | "name taken" | SectionRefusal | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     return this.closingSockets(async () => {
@@ -5304,6 +5307,8 @@ export class Workspace extends DurableObject<Env> {
       }
       // Its settings send the name it has with every change.
       if (changes.name && changes.name !== found.room.name && (await this.hasBlockedWord(changes.name))) return "blocked words";
+      // Spark: one room to a name (room-names.ts, OSphera/spark#28). Its own name, in another case too, is its own.
+      if (changes.name && changes.name !== found.room.name && (await roomNameTaken(this.db, changes.name, roomId))) return "name taken";
       const chosen = changes.section === undefined ? null : await this.chosenSection(changes.section, user.id);
       if (typeof chosen === "string") return chosen;
       // Its settings send the section it's in with every change too, which moves it nowhere.
