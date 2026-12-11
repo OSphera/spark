@@ -82,7 +82,7 @@ describe("Room co-owners", () => {
 
     const refused = await name(room.id, ada, [grace.user.id, outsider.user.id, "nobody"]);
     expect(refused.status).toBe(422);
-    expect(await refused.json()).toEqual({ error: "Only people in the room can be its co-owners.", refused: [outsider.user.id, "nobody"] });
+    expect(await refused.json()).toEqual({ error: "Only people in the room can be its co-stewards.", refused: [outsider.user.id, "nobody"] });
     expect(await workspaceSql("SELECT * FROM room_owners")).toEqual([]);
 
     expect(await named(room.id, ada, [ada.user.id, grace.user.id])).toMatchObject({ creatorId: ada.user.id, owners: [grace.user.id] });

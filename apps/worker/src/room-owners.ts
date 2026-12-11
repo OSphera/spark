@@ -41,7 +41,7 @@ async function setRoomOwners(request: Request, env: Env, roomId: RoomId): Promis
   const owners = await workspace(env).setRoomOwners(credentials, roomId, change.owners);
   if (owners === null) return problem(401, "Not signed in");
   if (owners === "not found") return problem(404, ROOM_NOT_FOUND);
-  if (owners === "forbidden") return problem(403, "Only administrators, the room's creator and its co-owners can change its co-owners.");
+  if (owners === "forbidden") return problem(403, "Only administrators, the room's creator and its co-stewards can change its co-stewards.");
   if (Array.isArray(owners)) return Response.json({ error: NOT_IN_ROOM, refused: owners }, { status: 422 });
   return Response.json(owners satisfies RoomOwners);
 }

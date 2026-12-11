@@ -5,8 +5,8 @@ import { Switch } from "@/components/ui/switch";
 import { useMounted } from "@/hooks/use-mounted";
 import { changeRoomOwners, fetchRoomOwners, isSignedOut } from "@/lib/api";
 
-/** What the panel says co-owners can do. */
-export const CO_OWNERS_NOTE = "Co-owners can change this room as its creator can: its name, access, members and co-owners. They can also delete it.";
+/** What the panel says co-owners can do. Shown as "co-stewards" (Pete, 2026-12-11); code and the API keep "owner". */
+export const CO_OWNERS_NOTE = "Co-stewards can change this room as its creator can: its name, access, members and co-stewards. They can also delete it.";
 
 const NOTE = "text-[0.8em] text-muted-foreground max-md:text-[12px]";
 const ROW = "flex items-center gap-x-[1.5ch] border-t pt-4";
@@ -66,7 +66,7 @@ export function RoomOwnersPanel({ roomId, people, meId, onFailed }: Props) {
     <section aria-labelledby="co-owners-heading" className="flex flex-col gap-4">
       <div>
         <h2 id="co-owners-heading" className="text-base font-semibold">
-          Co-owners
+          Co-stewards
         </h2>
         <p className={NOTE}>{CO_OWNERS_NOTE}</p>
       </div>
@@ -83,13 +83,13 @@ export function RoomOwnersPanel({ roomId, people, meId, onFailed }: Props) {
                 {nameOf(id)}
               </div>
               {id === meId ? (
-                <span className={NOTE}>{current.has(id) ? "Co-owner" : null}</span>
+                <span className={NOTE}>{current.has(id) ? "Co-steward" : null}</span>
               ) : (
                 <Switch
                   checked={current.has(id)}
                   disabled={saving !== null}
                   onCheckedChange={(on) => void flip(id, on)}
-                  aria-label={`Make ${nameOf(id)} a co-owner`}
+                  aria-label={`Make ${nameOf(id)} a co-steward`}
                 />
               )}
             </div>
@@ -97,7 +97,7 @@ export function RoomOwnersPanel({ roomId, people, meId, onFailed }: Props) {
         : owners.owners.map((id) => (
             <div key={id} className={ROW}>
               <div className="min-w-0 flex-1 truncate">{nameOf(id)}</div>
-              <span className={NOTE}>Co-owner</span>
+              <span className={NOTE}>Co-steward</span>
             </div>
           ))}
     </section>

@@ -28,13 +28,13 @@ const isUserId = (value: unknown): value is UserId => typeof value === "string" 
 export const MAX_ROOM_OWNERS = 50;
 
 /** Said when a co-owner named isn't a person in the room. */
-export const NOT_IN_ROOM = "Only people in the room can be its co-owners.";
+export const NOT_IN_ROOM = "Only people in the room can be its co-stewards.";
 
 /** The body of `PUT /api/rooms/<id>/owners`, or why it can't be one. */
 export function parseRoomOwnersChange(data: unknown): RoomOwnersChange | string {
   const owners = typeof data === "object" && data !== null ? (data as { owners?: unknown }).owners : undefined;
   if (!Array.isArray(owners) || !owners.every(isUserId)) return "owners must be a list of people's ids";
   const unique = [...new Set(owners as UserId[])];
-  if (unique.length > MAX_ROOM_OWNERS) return `A room can have at most ${MAX_ROOM_OWNERS} co-owners.`;
+  if (unique.length > MAX_ROOM_OWNERS) return `A room can have at most ${MAX_ROOM_OWNERS} co-stewards.`;
   return { owners: unique };
 }
