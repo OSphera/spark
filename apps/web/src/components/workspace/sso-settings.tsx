@@ -1,0 +1,114 @@
+import { useState } from "react";
+import type { SsoSettings } from "@ember/protocol/sso";
+import { Switch } from "@/components/ui/switch";
+import { useMounted } from "@/hooks/use-mounted";
+import { forgetSso, isSignedOut } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { BUTTON } from "./email-settings";
+
+// The Single sign-on card in Membership's ways to join: an administrator lets the people an OpenID
+// Connect provider signs in join and sign in with their accounts there, once Set up single sign-on
+// (`SsoSetup`) has the provider's issuer and the keys of the app registered there, or the deployment's
+// secrets give them. Turning it on before then opens the setup, as switches open setup that's missing,
+// as the project's owner asked (2026-10-26), and goes on once it's saved. Laid out as the other ways'
+// cards are, with Change settings and Remove under its switch.
+
+/** What removing the provider asks first, since it turns single sign-on off. */
+export const CONFIRM_FORGET_SSO =
+  "Remove single sign-on? No one will be able to sign in with your provider until you set it up again.";
+
+const NOTE = "text-[0.8em] text-muted-foreground max-md:text-[12px]";
+
+interface Props {
+  /** The provider, once it's set up, or null while it isn't. */
+  sso: SsoSettings | null;
+  /** Where Single sign-on's switch is: where it was moved to while that's saved, or else where the workspace has it. */
+  checked: boolean;
+  onCheckedChange: (on: boolean) => void;
+  /** Why the switch can't be moved while another way to join is on, said in place of what it does, or null. */
+  setAside?: string | null;
+  /** Opens Set up single sign-on, calling `then`, if given, once it closes with the provider saved. */
+  onSetUp: (then?: () => void) => void;
+  /** Shows the provider as removing it left it: the deployment's secrets', if they give one. */
+  onForgotten: (sso: SsoSettings | null) => void;
+  /** Says why removing it failed, as the workspace's alerts do. */
+  onFailed: (error: unknown) => void;
+}
+
+/**
+ * Single sign-on, for administrators: its switch, then, once the provider is set up, which one it is,
+ * Change settings, and Remove, unless the deployment's secrets give it.
+ */
+export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside = null, onSetUp, onForgotten, onFailed }: Props) {
+  const [forgetting, setForgetting] = useState(false);
+  const mounted = useMounted();
+  // On without a provider, as once the deployment's secrets that gave it are gone, which only turning it off mends.
+  const broken = sso === null && checked;
+
+  const switchTo = (on: boolean) => {
+    if (on && sso === null) return onSetUp(() => onCheckedChange(true));
+    onCheckedChange(on);
+  };
+
+  const forget = () => {
+    if (!confirm(CONFIRM_FORGET_SSO)) return;
+    setForgetting(true);
+    forgetSso().then(
+      (sso) => {
+        onForgotten(sso);
+        if (mounted.current) setForgetting(false);
+      },
+      (error: unknown) => {
+        if (!mounted.current && !isSignedOut(error)) return;
+        setForgetting(false);
+        onFailed(error);
+      },
+    );
+  };
+
+  return (
+    <section aria-labelledby="sso-heading" className="flex flex-col gap-3 rounded-[10px] border bg-surface px-[2ch] py-4 text-start max-md:px-3">
+      <div className="flex items-center gap-x-[1ch] gap-y-4">
+        <div className="min-w-0 flex-1">
+          <h3 id="sso-heading" className={cn("text-base font-semibold", setAside !== null && "text-muted-foreground")}>
+            Single sign-on
+          </h3>
+          <p id="sso-description" className={cn(NOTE, broken && "text-negative")}>
+            {broken ? (
+              "No provider is set up, so no one can sign in with single sign-on. Turn it off, then on again to set it up."
+            ) : setAside !== null ? (
+              setAside
+            ) : sso === null ? (
+              "Let people join and sign in with Okta, Entra ID, Google Workspace, or another identity provider."
+            ) : (
+              <>
+                People sign in at <strong className="wrap-anywhere">{sso.issuer}</strong> using the <em>Sign in with {sso.name}</em> button.
+                {sso.allowedGroups.length > 0 && " Only allowed groups have access."}
+                {" When this is off, new people can't join, but members can still sign in."}
+              </>
+            )}
+          </p>
+        </div>
+        <Switch
+          checked={checked}
+          onCheckedChange={switchTo}
+          disabled={setAside !== null || forgetting}
+          aria-labelledby="sso-heading"
+          aria-describedby="sso-description"
+        />
+      </div>
+      {sso !== null && setAside === null && (
+        <div className="flex flex-wrap gap-2.5">
+          <button type="button" onClick={() => onSetUp()} disabled={forgetting} className={BUTTON}>
+            Change settings
+          </button>
+          {sso.source === "saved" && (
+            <button type="button" onClick={forget} disabled={forgetting} className={BUTTON}>
+              Remove
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

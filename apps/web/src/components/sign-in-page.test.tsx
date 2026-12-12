@@ -6,6 +6,7 @@ import {
   signInSaying,
   type Bootstrap,
 } from "@ember/protocol";
+import { SSO_SIGN_IN_PROBLEMS, type SsoSignInProblem } from "@ember/protocol/sso";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,9 +20,10 @@ const workspace: Omit<Bootstrap, "user"> = {
   setupAccess: "link",
   setupPlaceholders: { name: "Kevin Rose", emailAddress: "kevin@kevinrose.com" },
   guestSignIn: false,
+  signInWithSso: null,
   turnstileSiteKey: null,
   passwordResetCodes: false,
-  account: { name: "Spark", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
+  account: { name: "Spark", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, ssoJoin: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
   version: "0.1",
   vapidPublicKey: null,
   platform: CHROME_MAC,
@@ -65,8 +67,8 @@ describe("Sign in with email and password", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  it("offers no Sign in with Memberful or single sign-on, even when an old address names their problems", () => {
-    history.replaceState(null, "", "/session/new?memberful=membership&sso=failed");
+  it("offers no Sign in with Memberful, even when an old address names its problem, nor single sign-on while it isn't offered", () => {
+    history.replaceState(null, "", "/session/new?memberful=membership");
     render(<SignInPage workspace={{ ...workspace, guestSignIn: true }} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
     expect(screen.queryByRole("link", { name: /Sign in with/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Sign in with/ })).not.toBeInTheDocument();
@@ -305,6 +307,47 @@ describe("Ways to join", () => {
     render(<SignInPage workspace={workspace} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(location.search).toBe("");
+  });
+});
+
+describe("Sign in with single sign-on", () => {
+  const offered = { ...workspace, signInWithSso: "Acme", account: { ...workspace.account, ssoJoin: true } };
+
+  it("offers Sign in with the provider under the password form while it's offered, coming back to the page this tab was sent from", () => {
+    sessionStorage.setItem("ember:return-to", "/rooms/abc?tab=pins");
+    render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.getByLabelText("Email address")).toBeInTheDocument();
+    expect(screen.getByText("Use single sign-on?")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with Acme" })).toHaveAttribute("href", "/auth/sso?return_to=%2Frooms%2Fabc%3Ftab%3Dpins");
+  });
+
+  it("goes home once signed in when this tab came to sign in itself", () => {
+    render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.getByRole("link", { name: "Sign in with Acme" })).toHaveAttribute("href", "/auth/sso");
+  });
+
+  it("offers nothing of it while it isn't offered", () => {
+    render(<SignInPage workspace={workspace} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.queryByText("Use single sign-on?")).not.toBeInTheDocument();
+  });
+
+  it.each(Object.keys(SSO_SIGN_IN_PROBLEMS) as SsoSignInProblem[])("says why signing in with it didn't work (%s), once, taking it out of the address", (problem) => {
+    history.replaceState(null, "", `/session/new?sso=${problem}#top`);
+    render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.getByRole("alert")).toHaveTextContent(SSO_SIGN_IN_PROBLEMS[problem]);
+    expect(`${location.pathname}${location.search}${location.hash}`).toBe("/session/new#top");
+    cleanup();
+    render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says nothing of a problem it doesn't know, nor of one an inherited key names", () => {
+    for (const unknown of ["nonsense", "toString"]) {
+      history.replaceState(null, "", `/session/new?sso=${unknown}`);
+      render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      cleanup();
+    }
   });
 });
 

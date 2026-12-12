@@ -12,6 +12,7 @@ import type { StoredFile } from "./files.ts";
 import { GROUPING_MINUTES_REFUSED, isGroupingMinutes, type GroupingMinutes } from "./grouping.ts";
 import { HUDDLE_VIDEO_REFUSED, isHuddleVideoQuality, type HuddleSounds, type HuddlesSettings, type HuddleVideoQuality, type LiveHuddle, type MessageHuddle } from "./huddles.ts";
 import type { OutsideConnection } from "./outside.ts";
+import type { SsoSettings } from "./sso.ts";
 import { MAX_ID_LENGTH } from "./pages.ts";
 import { MAX_PUSH_ENDPOINT_LENGTH } from "./push.ts";
 import { ROOM_ICON_NAMES } from "./room-icons.ts";
@@ -100,6 +101,8 @@ export type {
   PastHuddle,
   PastHuddles,
 } from "./huddles.ts";
+// And the rest of sso.ts, from "@ember/protocol/sso", which only the sign-in page, the Single sign-on card and the Worker's single sign-on use.
+export type { SsoField, SsoForgotten, SsoSaved, SsoSettings, SsoSetup } from "./sso.ts";
 export {
   DURATION_REFUSED,
   FILE_NAME_NOT_KEPT,
@@ -145,15 +148,19 @@ export {
   MAX_ID_LENGTH,
   NEW_BOT_PATH,
   NEW_DIRECT_PATH,
+  pageAfterWelcome,
   PASSWORD_RESET_PATH,
   PROFILE_PATH,
   PUSH_SUBSCRIPTIONS_PATH,
   SEARCHES_PATH,
+  signInReturnPathIn,
   SIGN_UP_PATH,
   threadPath,
   TRANSFER_PATH,
   transferLink,
   TURNSTILE_CHECK_PATH,
+  WELCOME_PATH,
+  welcomePath,
   withEmailAddress,
   WORKSPACE_PRELOADS,
   WORKSPACE_SETTINGS_PATH,
@@ -668,6 +675,12 @@ export interface Account {
    */
   openSignUp: boolean;
   /**
+   * Whether the people the single sign-on provider signs in may join with it, which an administrator
+   * turns on in Membership as Single sign-on, once a provider is set up. Off until one does. People who
+   * joined with it keep signing in with it once it's off, while it's set up.
+   */
+  ssoJoin: boolean;
+  /**
    * Whether people with an email address at one of `emailDomains` may join with a link Ember emails
    * them, which they ask for at `/join/email`, and which an administrator turns on in Membership as Email
    * domain. Off until one does.
@@ -717,6 +730,11 @@ export interface WorkspaceSettings {
   joinCode: string | null;
   /** Whether you can change the workspace, as administrators can. Members see it read-only. */
   canAdminister: boolean;
+  /**
+   * The single sign-on provider, as the Single sign-on card shows it to administrators, once it's set up,
+   * by an administrator or by the deployment's secrets, and null otherwise, or for anyone else.
+   */
+  sso: SsoSettings | null;
   /**
    * Where the keys of the Cloudflare Turnstile widget come from that checks whoever signs up, or asks
    * Ember to email them, is a person, as Membership's Turnstile card says: the deployment's secrets
@@ -943,8 +961,8 @@ export interface AccountChanges {
 
 /**
  * The workspace's settings that workspace settings' switches change, the ways to join among them: the
- * join link's switch, Open, and Email domain, which the Worker turns on only with a domain to let in,
- * while Ember can send email.
+ * join link's switch, Open, Single sign-on, which the Worker turns on only once a provider is set up,
+ * and Email domain, which it turns on only with a domain to let in, while Ember can send email.
  */
 export interface AccountSettings {
   hideTranslationButtons?: boolean;
@@ -956,6 +974,7 @@ export interface AccountSettings {
   huddleScreens?: boolean;
   joinLink?: boolean;
   openSignUp?: boolean;
+  ssoJoin?: boolean;
   emailDomainSignUp?: boolean;
 }
 
@@ -1195,6 +1214,12 @@ export interface Bootstrap {
   setupPlaceholders: SetupPlaceholders;
   /** Whether people may sign in with just a name (`EMBER_GUEST_SIGN_IN`). */
   guestSignIn: boolean;
+  /**
+   * What the sign-in page calls the single sign-on provider it offers Sign in with, while single sign-on
+   * lets its people join, or while anyone here signs in with it, as people who joined with it keep doing
+   * once it's off, or null while it offers none, as on a Spark with no provider set up.
+   */
+  signInWithSso: string | null;
   /**
    * The site key of the Turnstile widget whose check the open sign-up form shows, and the forms that ask
    * Ember to email a link to join or a code to reset a password, to check that whoever fills them in is a
@@ -2462,6 +2487,8 @@ const SETTING_NAMES: Record<keyof AccountSettings, string> = {
   huddleScreens: "Screen sharing",
   joinLink: "Join link",
   openSignUp: "Open",
+  ssoJoin: "Single sign-on",
+
   emailDomainSignUp: "Email domain",
 };
 

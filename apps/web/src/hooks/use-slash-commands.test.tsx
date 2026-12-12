@@ -44,6 +44,7 @@ const account: Account = {
   customDomain: null,
   joinLink: true,
   openSignUp: false,
+  ssoJoin: false,
   emailDomainSignUp: false,
   emailDomains: [],
   navigationIcons: {},

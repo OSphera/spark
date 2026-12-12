@@ -12,6 +12,7 @@ import {
   withEmailAddress,
   type Me,
 } from "@ember/protocol";
+import { ssoSignInPath } from "@ember/protocol/sso";
 import { AuthAlternative } from "@/components/auth-alternative";
 import { AUTH_FORM, AuthCard, AuthHeading, AuthPage, Problem, type SignedOutWorkspace } from "@/components/auth-page";
 import { FIELD_INPUT, Field, SubmitButton } from "@/components/field";
@@ -20,12 +21,16 @@ import { Input } from "@/components/ui/input";
 import { useTitle } from "@/hooks/use-title";
 import { ApiError, signIn } from "@/lib/api";
 import { forgetJoiningProblem, joiningProblemOnArrival } from "@/lib/joining";
+import { returnPath } from "@/lib/return-path";
+import { forgetSsoProblem, ssoProblemOnArrival } from "@/lib/sso";
 
 // The sign-in page. A refused sign-in shakes the card and says why at the top of the form, in place of a
 // flash, keeping the email address and emptying the password. One that fails on Ember's side says so over
-// the card, as when Ember can't be reached, keeping both. While anyone may sign up, it links to the page
-// for that, and it says why a way to join that's off sent someone here. While Ember can send email, the
-// form links to resetting a forgotten password with a code Ember emails.
+// the card, as when Ember can't be reached, keeping both. While single sign-on is offered, it links to
+// signing in with the provider under the form, and says why a sign-in there that came back here didn't
+// sign anyone in. While anyone may sign up, it links to the page for that, and it says why a way to join
+// that's off sent someone here. While Ember can send email, the form links to resetting a forgotten
+// password with a code Ember emails.
 
 /**
  * The answers that refuse a sign-in, each for a reason the person can act on: a wrong email address or
@@ -36,19 +41,23 @@ const REFUSALS = new Set([401, 429]);
 /** What a sign-in that failed on Ember's side says, the password typed being as likely right as not. */
 const SIGN_IN_FAILED = "Ember couldn't sign you in just now. Please try again.";
 
-/** Signs in with an email address and password, or with just a name when the workspace allows it. */
+/**
+ * Signs in with an email address and password, or with single sign-on while it's offered, or with just a
+ * name when the workspace allows it.
+ */
 export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWorkspace; onSignedIn: (me: Me) => void }) {
   const [asGuest, setAsGuest] = useState(false);
   const [emailAddress, setEmailAddress] = useState(() => new URLSearchParams(location.search).get("email_address") ?? "");
   const [busy, setBusy] = useState(false);
   const [shaking, setShaking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(joiningProblemOnArrival);
+  const [problem, setProblem] = useState<string | null>(() => ssoProblemOnArrival() ?? joiningProblemOnArrival());
   /** Why the last sign-in was refused, said at the top of the form. */
   const [refusal, setRefusal] = useState<string | null>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
 
   useTitle("Sign in");
   useEffect(() => {
+    forgetSsoProblem();
     forgetJoiningProblem();
   }, []);
 
@@ -119,6 +128,10 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
               <SubmitButton disabled={busy}>Sign in</SubmitButton>
             </form>
             {workspace.passwordResetCodes && <AuthAlternative question="Forgot your password?" action="Reset it" href={withEmailAddress(PASSWORD_RESET_PATH, emailAddress)} />}
+            {/* The Worker opens the page this tab was sent here from once it's signed in. The tab keeps it too, for a try that fails. */}
+            {workspace.signInWithSso !== null && (
+              <AuthAlternative question="Use single sign-on?" action={`Sign in with ${workspace.signInWithSso}`} href={ssoSignInPath(returnPath())} />
+            )}
             {signsUpOpenly(workspace.account) ? (
               <AuthAlternative question="New here?" action="Create an account" href={SIGN_UP_PATH} />
             ) : (

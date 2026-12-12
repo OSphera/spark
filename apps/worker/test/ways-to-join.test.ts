@@ -73,6 +73,7 @@ const account = (changes: Partial<Account> = {}): Account => ({
   customDomain: null,
   joinLink: true,
   openSignUp: false,
+  ssoJoin: false,
   emailDomainSignUp: false,
   emailDomains: [],
   navigationIcons: {},
@@ -214,14 +215,15 @@ describe("Ways to join", () => {
     expect((await bootstrap()).account).toMatchObject({ joinLink, openSignUp });
   });
 
-  it("has no Memberful or single sign-on switches, and lets in whomever the others let in, whatever an older Ember stored for them", async () => {
+  it("has no Memberful or SSO only switches, and lets in whomever the others let in, whatever an older Ember stored for them", async () => {
     const administrator = await setUp();
-    for (const setting of ["memberfulJoin", "memberfulSignIn", "ssoJoin", "ssoSignIn"]) {
+    for (const setting of ["memberfulJoin", "memberfulSignIn", "ssoSignIn"]) {
       const response = await change(administrator, { [setting]: true });
       expect(response.status, setting).toBe(422);
       expect(await response.json()).toEqual({ error: `Unknown setting: ${setting}` });
     }
     await storeSettings('{"open_sign_up":true,"memberful_join":true,"memberful_sign_in":true,"sso_join":true,"sso_sign_in":true}');
+    // Single sign-on reads as off with no provider set up.
     expect((await bootstrap()).account).toEqual(account({ openSignUp: true }));
     expect((await bootstrap()).guestSignIn).toBe(true);
     expect((await page("/join")).status).toBe(200);
