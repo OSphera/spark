@@ -14,6 +14,7 @@ import {
   type ProfileChanges,
   type SidebarRoom,
 } from "@ember/protocol";
+import { PASSWORD_WITH_SSO } from "@ember/protocol/sso";
 import type { HuddleSounds, HuddleSoundsChanged } from "@ember/protocol/huddles";
 import { FlashProvider } from "@/components/flash";
 import { Sheet } from "@/components/ui/sheet";
@@ -33,7 +34,7 @@ const ada = { id: "u1", name: "Ada Lovelace", administrator: false };
 /** Ada's avatar as the profile loads it: her initials, until she uploads one. */
 const INITIALS = "/users/t0k3n/avatar?v=1";
 const profile: Profile = { name: "Ada Lovelace", username: null, emailAddress: "ada@example.com", bio: "Wrote the first program", avatarUrl: INITIALS, avatar: false, password: true, assistant: null, apps: [], outsideAi: null };
-const account: Account = { name: "Analytical Engines", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" };
+const account: Account = { name: "Analytical Engines", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, ssoJoin: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" };
 /** The sign-in links loading and saving the profile give. */
 const [LOADED_LINK, SAVED_LINK] = ["u1.mgk3x2a9.loaded", "u1.mgk3x2b0.saved"];
 
@@ -302,6 +303,21 @@ describe("Edit your profile", () => {
     expect(field("Email address")).toHaveValue("grace@example.com");
     expect(field("New password")).toHaveValue("difference engine");
     expect(field("Current password")).toHaveValue("analytical");
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("says why someone single sign-on signs in can't set a first password, keeping what's typed", async () => {
+    serve({
+      loaded: () => Response.json({ profile: { ...profile, password: false }, transferId: LOADED_LINK } satisfies ProfileAnswer),
+      saved: () => Response.json({ error: PASSWORD_WITH_SSO }, { status: 422 }),
+    });
+    const { onFailed, user } = showPage();
+    await loaded();
+    await user.type(field("New password"), "difference engine");
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ status: 422, message: PASSWORD_WITH_SSO })));
+    expect(field("New password")).toHaveValue("difference engine");
     expect(saveButton()).toBeEnabled();
   });
 

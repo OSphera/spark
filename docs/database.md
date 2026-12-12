@@ -723,11 +723,14 @@ Objects, D1 or speed call for something else.
   page of messages reads no other table for it, and its addresses are signed as the page is
   answered. An upload's row in `blobs` keeps the id the app gave its message and, once the room
   posts it, the message's, so a part sent again answers with the same message.
-- **Spark no longer signs anyone in with Memberful or single sign-on** (OSphera/spark#6). The next
-  three notes describe Ember's tables for them, `identities`, `pending_identities`,
-  `membership_checks`, `membership_catch_ups` and the `identity_*` columns of `sessions`, which stay,
-  since released migrations are never changed. Spark's code leaves them alone, apart from deleting a
-  deleted account's `identities` and `pending_identities` rows.
+- **Spark signs people in with single sign-on, but not with Memberful** (OSphera/spark#6). The next
+  three notes describe Ember's tables for both. Spark's single sign-on uses `identities`, the
+  `identity_*` columns of `sessions` and `users.status` 3, as the second of them says, and connects no
+  existing account to one elsewhere, nor links one by email address. Memberful's tables and the ones
+  only connecting used, `pending_identities`, `membership_checks` and `membership_catch_ups`, stay,
+  since released migrations are never changed, and Spark's code leaves them alone, apart from deleting
+  a deleted account's `identities` and `pending_identities` rows. So do the `memberful_*` and
+  `sso_sign_in` settings, which Spark ignores.
 - **Accounts elsewhere are linked by their issuer and subject.** Signing in with Memberful links
   someone here to a member of a Memberful site in `identities` (workspace migration 0037), keyed by
   the issuer, the site's origin, and the subject, the member's id there, so a member of another site
@@ -758,13 +761,12 @@ Objects, D1 or speed call for something else.
   is still the one the Worker checked and `email_address` is one. Each row keeps the account's name and email address as Memberful last described it
   (workspace migration 0049), refreshed as it signs them in, only so their profile can name it.
 - **Single sign-on goes through the same tables.** A provider that speaks OpenID Connect links
-  accounts in `identities` by its issuer and the ID token's `sub`, connects them through
-  `pending_identities`, and suspends someone outside the groups it lets in as a lapsed membership
-  does, with no table of its own. The provider the Single sign-on card sets up is the account's
-  `sso` setting, its client secret sealed under SESSION_SECRET, beside `sso_join` and `sso_sign_in`.
-  `users.email_verified_at` keeps when someone joined with a link emailed to their address, which
-  saving their profile with another forgets, and is what linking by an address the provider verified
-  goes by, never linking an administrator.
+  accounts in `identities` by its issuer and the ID token's `sub`, and suspends someone outside the
+  groups it lets in as a lapsed membership does, with no table of its own. The provider the Single
+  sign-on card sets up is the account's `sso` setting, its client secret sealed under SESSION_SECRET,
+  beside `sso_join`. Ember's `sso_sign_in`, and the card's `links_verified_emails`, which linked an
+  address the provider verified by `users.email_verified_at`, are ignored: Spark links nobody by
+  email address.
   Workspace migration 0079 adds what Memberful lacks. `identities.refresh_token` keeps the refresh
   token each sign-in gave, sealed, and `refresh_due_at`, which an index serves, keeps when the
   Workspace's alarm next asks the provider with it, without a queue. Settling one checks that the

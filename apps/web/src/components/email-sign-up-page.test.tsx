@@ -28,6 +28,7 @@ const workspace: Omit<Bootstrap, "user"> = {
   setupAccess: "link",
   setupPlaceholders: { name: "Kevin Rose", emailAddress: "kevin@kevinrose.com" },
   guestSignIn: false,
+  signInWithSso: null,
   turnstileSiteKey: null,
   passwordResetCodes: false,
   account: {
@@ -43,6 +44,7 @@ const workspace: Omit<Bootstrap, "user"> = {
     customDomain: null,
     joinLink: false,
     openSignUp: false,
+    ssoJoin: false,
     emailDomainSignUp: true,
     emailDomains: DOMAINS,
     navigationIcons: {},

@@ -85,6 +85,7 @@ import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
 import { parseHuddleSoundChanges, type HuddleSoundsChanged, type PastHuddles } from "@ember/protocol/huddles";
 import { AGENT_DIRECT_REFUSED } from "@ember/protocol/personal-agents";
 import { parseNewReport, parseReportHandling, type HandledReports, type Reports } from "@ember/protocol/reports";
+import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_LOGOUT_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
 import { mentionPromptItem, specialMentionPromptItem, type SpecialMention } from "@ember/richtext";
 import { isAccountLogoPath, showAccountLogo, storeLogo } from "./account-logo";
 import {
@@ -124,6 +125,7 @@ import { addressRefusal, answerProbe, deployedAddressOf, lookUpDns, originFor, p
 import { redirectToHttps, requiresHttps, withHeaders } from "./headers";
 import { health, isUpPath, up } from "./health";
 import { forgetHuddleRelay, forgetHuddles, saveHuddleRelay, saveHuddles } from "./huddles/settings";
+import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoRefusal, startSsoSignIn } from "./sso";
 import { invite, lookUpEmailLink, resendInvitation, revokeInvitation } from "./invitations";
 import { askForEmailLink, emailSignUpPage, invitationPage, join, joinCodeOf, joinPage, joinWithEmailLink, signUp, signUpPage } from "./join";
 import { checkResendApiKey } from "./mail";
@@ -243,7 +245,7 @@ async function signInGuest(given: unknown, request: Request, env: Env): Promise<
  */
 async function bootstrap(request: Request, env: Env): Promise<Response> {
   const token = sessionToken(request);
-  const [{ account, user, passwordResetCodes, turnstileSiteKey }, push] = await Promise.all([
+  const [{ account, user, signInWithSso, passwordResetCodes, turnstileSiteKey }, push] = await Promise.all([
     workspace(env).bootstrap(token ? await credentialsFor(token, request, env) : null, deployedAddressOf(request)),
     webPush(env),
   ]);
@@ -252,6 +254,7 @@ async function bootstrap(request: Request, env: Env): Promise<Response> {
     setupAccess: setupAccessOf(request, env),
     setupPlaceholders: setupPlaceholdersOf(env),
     guestSignIn: guestSignIn(env),
+    signInWithSso,
     // The deployment's keys take the place of any an administrator gave.
     turnstileSiteKey: turnstileKeysOf(env)?.siteKey ?? turnstileSiteKey,
     passwordResetCodes,
@@ -397,15 +400,16 @@ async function regenerateJoinCode(request: Request, env: Env): Promise<Response>
 /**
  * Changes the workspace, as its settings save it. Someone who isn't an administrator hears so before
  * anything they sent is checked. Ember's address can only be the one the request came to, or a custom
- * domain or where a deploy puts Ember while it reaches Ember (`addressRefusal`), and Email domain can
- * only be turned on with a domain to let in, while Ember can send email. Turning any of them off always works.
+ * domain or where a deploy puts Ember while it reaches Ember (`addressRefusal`), single sign-on can only
+ * be turned on once a provider is set up (`ssoRefusal`), and Email domain only with a domain to let in,
+ * while Ember can send email. Turning any of them off always works.
  */
 async function changeAccount(request: Request, env: Env): Promise<Response> {
   const credentials = await credentialsOf(request, env);
   if (!credentials) return problem(401, "Not signed in");
   const changes = parseAccountChanges(await jsonBodyOf(request));
   const refusal =
-    typeof changes === "string" ? changes : await addressRefusal(changes.customDomain, request, env, credentials);
+    typeof changes === "string" ? changes : ((await addressRefusal(changes.customDomain, request, env, credentials)) ?? (await ssoRefusal(changes.settings, env)));
   // Changes that are refused change nothing, but who's asking is still checked first.
   const account = await workspace(env).changeAccount(credentials, typeof changes === "string" || refusal ? {} : changes, urlOf(request).host);
   if (!account) return problem(401, "Not signed in");
@@ -699,6 +703,7 @@ async function changeProfile(request: Request, env: Env): Promise<Response> {
   const check = await workspace(env).profileCheck(credentials, request.headers.get("CF-Connecting-IP") ?? "unknown", rest.emailAddress, Boolean(password));
   if (!check) return problem(401, "Not signed in");
   if (check === "limited") return problem(429, SIGN_IN_LIMITED);
+  if (check === "sso") return problem(422, PASSWORD_WITH_SSO);
   const checked = check.passwordDigest;
   if (checked !== null) {
     if (!currentPassword) return problem(422, CURRENT_PASSWORD_NEEDED);
@@ -708,6 +713,7 @@ async function changeProfile(request: Request, env: Env): Promise<Response> {
   const passwordDigest = password ? await passwordHasher(env).hash(password) : null;
   const yours = await workspace(env).changeProfile(credentials, rest, passwordDigest, checked, pushSubscriptionEndpoint || null);
   if (!yours) return problem(401, "Not signed in");
+  if (yours === "sso") return problem(422, PASSWORD_WITH_SSO);
   if (yours === "email address taken") return problem(422, "That email address has an account already");
   if (yours === "name reserved") return problem(422, NAME_RESERVED);
   if (yours === "agent's name") return problem(422, agentsName(rest.name!));
@@ -1287,6 +1293,8 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/account/huddles" && request.method === "DELETE") return () => forgetHuddles(request, env);
   if (pathname === "/api/account/huddles/relay" && request.method === "PUT") return () => saveHuddleRelay(request, env);
   if (pathname === "/api/account/huddles/relay" && request.method === "DELETE") return () => forgetHuddleRelay(request, env);
+  if (pathname === SSO_SETTINGS_PATH && request.method === "PUT") return () => saveSso(request, env);
+  if (pathname === SSO_SETTINGS_PATH && request.method === "DELETE") return () => forgetSso(request, env);
   if (pathname === "/api/account/custom_domain_checks" && request.method === "POST") return () => checkCustomDomain(request, env);
   if (pathname === "/api/account/custom_domain_lookups" && request.method === "POST") return () => lookUpCustomDomain(request, env);
   if (pathname === LOGO_PATH && request.method === "PUT") return () => changeLogo(request, env);
@@ -1456,6 +1464,8 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
   // A browser's report of what a page's policy blocked comes without the page's cookies or origin,
   // and from any browser the page reached.
   if (pathname === CSP_REPORT_PATH) return cspReport(request);
+  // Nor is the single sign-on provider's back-channel logout, whose token its keys sign.
+  if (pathname === SSO_LOGOUT_PATH) return ssoBackchannelLogout(request, env);
   const write = request.method !== "GET" && request.method !== "HEAD";
   // Spark (OSphera/spark#4): the AI apps that connected to Ember (Outside AI, its OAuth and MCP endpoint) and apps' client document have no routes here any more.
   // Nor are a room's files, to whoever has the address, whatever their browser.
@@ -1473,6 +1483,10 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
   if (!write && !upgrading && pathname.startsWith("/api/") && isReadFromAnotherSite(request)) return problem(422, "Requests from other sites are refused");
   if (action) return action();
   if (pathname.startsWith("/api/")) return problem(404, "Not found");
+  if (pathname === SSO_SIGN_IN_PATH) return startSsoSignIn(request, env);
+  // Signing in, which a banned IP address can't do, though it's a GET.
+  if (pathname === SSO_CALLBACK_PATH)
+ return (await isFromBannedAddress(request, env)) ? tooManyRequests() : finishSsoSignIn(request, env);
   if (isSetupPath(pathname)) return setupPage(request, env);
   if (pathname === SIGN_UP_PATH) return signUpPage(request, env);
   if (pathname === INVITATION_PATH) return invitationPage(request, env);

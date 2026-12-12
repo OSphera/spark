@@ -133,6 +133,7 @@ import type { EveryonesAgents, PersonalAgentAnswer, PersonalAgentLimit } from "@
 import type { OutsideAiSettings, OutsideAnswer, OutsideAnswered, OutsideAsk, OutsideAsked, OutsideScope, YourOutsideAi } from "@ember/protocol/outside";
 import type { HandledReports, NewReport, Report, ReportHandling, ReportOutcome, Reports } from "@ember/protocol/reports";
 import type { RoomOwners, RoomOwnersChange } from "@ember/protocol/room-owners";
+import { SSO_SETTINGS_PATH, type SsoForgotten, type SsoSaved, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
 import type { LogoVariants } from "@/lib/previews";
 
 // The session lives in an HttpOnly cookie, which the browser sends with every request and socket,
@@ -635,6 +636,23 @@ export async function saveHuddles(setup: HuddlesSetup): Promise<HuddlesSettings>
 /** Turns huddles off, forgetting the SFU app's keys Ember was given. Fails with a 403 ApiError for anyone but an administrator. */
 export async function forgetHuddles(): Promise<null> {
   return (await request<HuddlesForgotten>("/api/account/huddles", { method: "DELETE" })).huddles;
+}
+
+/**
+ * Gives Ember the single sign-on provider's issuer and the keys of the app registered there, answering
+ * the provider as it is then. Fails with a 422 ApiError on the field Ember refuses, or the provider's
+ * discovery document does, and a 403 one for anyone but an administrator.
+ */
+export async function saveSso(setup: SsoSetup): Promise<SsoSettings> {
+  return (await request<SsoSaved>(SSO_SETTINGS_PATH, { method: "PUT", body: JSON.stringify(setup) })).sso;
+}
+
+/**
+ * Forgets the provider an administrator gave, which turns single sign-on off, answering the provider as
+ * the deployment's secrets give it, if they do. Fails with a 403 ApiError for anyone but an administrator.
+ */
+export async function forgetSso(): Promise<SsoSettings | null> {
+  return (await request<SsoForgotten>(SSO_SETTINGS_PATH, { method: "DELETE" })).sso;
 }
 
 /**

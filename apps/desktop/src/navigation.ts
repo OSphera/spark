@@ -3,8 +3,9 @@ import { isSecure } from "./site-address.ts";
 // Where a site's window may go. It stays on the site, as a browser tab would for a site that's an app,
 // and opens anything elsewhere outside the app: web pages in the person's browser, and email addresses
 // in their email app. The one way off the site is the site's own move to another address, which the
-// window follows. (Ember's app also passed through a site's Memberful site or single sign-on provider;
-// Spark has neither, OSphera/spark#6.)
+// window follows. (Ember's app also passed through a site's Memberful site or single sign-on provider.
+// Spark has no Memberful, and its app doesn't pass through a single sign-on provider yet, so signing
+// in with one opens in the browser.)
 
 /** Where the site's window goes for an address: to it, outside the app, or nowhere. */
 export type Destination = "window" | "outside" | "nowhere";

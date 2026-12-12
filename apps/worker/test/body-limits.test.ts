@@ -46,7 +46,7 @@ async function setUpEmber(): Promise<Ember> {
   const opened = await api("/api/account", {
     method: "PATCH",
     headers: { Cookie: ada.cookie },
-    body: JSON.stringify({ emailFrom: "ember@example.com", emailDomains: ["example.org"], settings: { openSignUp: true, emailDomainSignUp: true } }),
+    body: JSON.stringify({ emailFrom: "ember@example.com", emailDomains: ["example.org"], settings: { openSignUp: true, ssoJoin: false, emailDomainSignUp: true } }),
   });
   expect(opened.status).toBe(200);
   const added = await api("/api/account/bots", { method: "POST", headers: { Cookie: ada.cookie }, body: JSON.stringify({ name: "Deploys" }) });

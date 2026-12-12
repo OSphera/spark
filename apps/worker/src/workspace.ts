@@ -28,6 +28,7 @@ import {
   SIGN_UPS_PER_HOUR,
   signsUpOpenly,
   signsUpWithEmailDomain,
+  usernameFrom,
   withNavigationIcons,
   type Account,
   type AccountChanges,
@@ -82,8 +83,10 @@ import {
   type SpecialMention,
   type User,
   type UserId,
+  type UserStatus,
   type WorkspaceServerFrame,
   type WorkspaceSettings,
+  type SsoSettings,
 } from "@ember/protocol";
 import { MAX_OUTSIDE_CONNECTIONS, outsideScopesOf, type OutsideAiSettings, type OutsideConnection, type OutsideScope } from "@ember/protocol/outside";
 import {
@@ -169,6 +172,8 @@ import type { PickedTool } from "./apps/tools";
 import { seal, unseal } from "./sealed";
 import { isToken } from "./secrets";
 import { SessionCache } from "./session-cache";
+import { discover, refreshTokens } from "./oidc";
+import { claimsOf, isAllowed, namelessMember, sameSignInRules, ssoProviderOf, ssoSettingsOf, toldAlike, type MemberElsewhere, type SsoProvider } from "./sso-provider";
 import { CLOSE_REASONS, closeTooLarge, isTooLarge, MAX_WORKSPACE_FRAME_SIZE, RESERVED_CLOSE_CODES } from "./sockets";
 import type { Transfer } from "./transfers";
 import type { TurnstileKeys } from "./turnstile";
@@ -188,6 +193,10 @@ import {
   type DirectoryEntry,
   type InvitationPush,
   type JoinableAccount,
+  type LinkedAccount,
+  type LinkedPerson,
+  type LoggedOut,
+  type LoggedOutSessions,
   type MessagePush,
   type MovedModel,
   type NewPerson,
@@ -200,6 +209,8 @@ import {
   type SavedAssistant,
   type SavedModel,
   type SavedRoomChange,
+  type SavedSso,
+  type SignInKept,
   type SignInClient,
   type StoredAgent,
   type StoredApp,
@@ -356,6 +367,25 @@ const CLOSING_SOCKETS_MS = 2_000;
 const NOTIFYING_TAG = "notifications";
 /** How many of a banned person's messages a room deletes each time the outbox asks: a page of history's worth. */
 const MESSAGES_PER_PURGE = 100;
+/** How long signing in with the single sign-on provider has to come back from it: long enough to sign in there. */
+export const SSO_ROUND_TRIP_MS = 10 * 60 * 1000;
+
+/** How often the Workspace asks the single sign-on provider again whether each account linked at it still lets its person in. */
+export const SSO_CHECK_MS = 60 * 60 * 1000;
+/** How soon it asks again when the provider didn't answer. */
+const SSO_RETRY_MS = 5 * 60 * 1000;
+/**
+ * How long it keeps asking a provider that doesn't answer for an account, as while it's down, or it
+ * refuses the app's secret, before it ends the sessions that account signed in, so that nobody stays
+ * signed in for long without the provider's word.
+ */
+export const SSO_GIVE_UP_MS = 24 * 60 * 60 * 1000;
+/**
+ * How many accounts the alarm asks the provider about in a run, at most: each is a request for new
+ * tokens, and one to its userinfo endpoint, so that a run's subrequests stay well within the Free plan's.
+ */
+const SSO_CHECKS_PER_RUN = 5;
+
 /**
  * Campfire's `fresh_account_logo_path`, which account-logo.ts serves: versioned by when the account last
  * changed, so a new logo, or any other change to the account, gets past the copies browsers keep.
@@ -402,6 +432,7 @@ const accountOf = (
     customDomain,
     joinLink,
     openSignUp,
+    ssoJoin,
     emailDomainSignUp,
     emailDomains,
     navigationIcons,
@@ -426,6 +457,7 @@ const accountOf = (
   customDomain,
   joinLink,
   openSignUp,
+  ssoJoin,
   emailDomainSignUp,
   emailDomains: emailDomainSignUp ? emailDomains : [],
   navigationIcons,
@@ -614,6 +646,9 @@ export const ACCOUNT_NAME = "Ember";
  */
 const FIRST_ROOM_NAMES = ["general", "random"];
 
+/** The account at `issuer` that `member` signed in to, as `identities` keeps it: named as the provider does, not as the person is here. */
+const linkedAccountOf = (issuer: string, member: MemberElsewhere): LinkedAccount => ({ issuer, subject: member.id, name: member.fullName, emailAddress: member.emailAddress });
+
 /** Your profile, and the sign-in link it shows you, by the session asking, which the Worker signs. */
 export interface YourProfile {
   transfer: Transfer;
@@ -736,7 +771,16 @@ export interface ClickAccess extends WebhookAccess {
   roomName: string | null;
 }
 
+/**
+ * Why signing in with the single sign-on provider signed nobody in: joining with it is off for someone
+ * new, the person the account is linked to was removed or banned, or the provider doesn't let them in,
+ * someone new would have someone's email address, or another provider took the place of the one they
+ * signed in with meanwhile.
+ */
+export type SsoRefusal = "off" | "refused" | "membership" | "taken" | "failed";
+
 /** What a join link does: joins, is off while an administrator has turned it off, or isn't the join link. */
+
 export type JoinLink = "joins" | "off" | "not found";
 
 /** Why open sign-up lets nobody in: it's off, or the workspace has let in as many new people as it does in an hour. */
@@ -848,11 +892,33 @@ const meOf = ({ user, administrator }: StoredSession): Me => ({ ...user, adminis
 const takesReservedName = (name: string, rename: string) => rename !== name && isReservedName(rename) && !isReservedName(name);
 
 /**
+ * What reading whether the single sign-on provider lets `person` in, `subscribed`, changes: "lapsed"
+ * for an active member it doesn't, whom it suspends, "renewed" for a suspended member it does again,
+ * whom it lets back, and null for anyone else, administrators and the people they invited included, who
+ * are let in whatever the provider says of their groups.
+ */
+function membershipChange({ status, membershipNeeded }: LinkedPerson, subscribed: boolean): "lapsed" | "renewed" | null {
+  if (!subscribed && status === "active" && membershipNeeded) return "lapsed";
+  if (subscribed && status === "suspended") return "renewed";
+  return null;
+}
+
+/**
  * Whether a change to the profile of someone with `emailAddress` changes what they sign in with: it's
  * a new password, or `typed` is another email address, as `changeProfile` saves it, a blank one as none.
  */
 const changesSignIn = ({ emailAddress }: { emailAddress: string | null }, typed: string | undefined, newPassword: boolean) =>
   newPassword || (typed !== undefined && (typed || null) !== emailAddress);
+
+/**
+ * Whether `person` signs in with single sign-on alone: they have no password, and are linked at
+ * `ssoIssuer`, the provider's, while one is set up. That's their way in then, so they're given no
+ * password, which holding their session would be enough to set, and which the provider removing them
+ * wouldn't close.
+ */
+const signsInWithSsoAlone = ({ password, accounts }: Pick<OwnProfileEntry, "password" | "accounts">, ssoIssuer: string | null) =>
+  !password && ssoIssuer !== null && accounts.some(({ issuer }) => issuer === ssoIssuer);
+
 
 /**
  * How long a picture's key stays reserved for whatever gives someone the picture, which the Worker
@@ -1027,6 +1093,10 @@ export class Workspace extends DurableObject<Env> {
   private accountChanges = 0;
   /** The account's blocked words, with their version and what checks text for them, made again only for another list. */
   private blocking: { words: readonly string[]; version: string; check: BlockedWordsCheck } | null = null;
+  /** The single sign-on providers someone here is known to be linked to an account at (see `offersSignInAt`). */
+  private readonly linkedSites = new Set<string>();
+  /** Counts the unlinkings of accounts elsewhere, so a read that overlapped one isn't kept as a linked site: on D1, queries interleave. */
+  private unlinkings = 0;
   /** Every IP address a ban blocks, once read. Banning someone and lifting a ban forget it. */
   private knownBannedAddresses: Set<string> | null = null;
   /** Counts the starts and ends of bans and lifted bans, so a read of the banned addresses that overlapped one isn't kept. */
@@ -1222,9 +1292,38 @@ export class Workspace extends DurableObject<Env> {
   private async joinableAccount(): Promise<JoinableAccount | null> {
     if (this.knownAccount) return this.knownAccount;
     const changes = this.accountChanges;
-    const account = await this.store.account();
+    const stored = await this.store.account();
+    const account = stored && (await this.withSsoSetUp(stored));
     if (changes === this.accountChanges) this.knownAccount = account;
     return account;
+  }
+
+  /**
+   * `account` with single sign-on's switch off while there's no provider to sign in with, as once the
+   * deployment's secrets that gave it are taken away, or its saved secret no longer opens under
+   * SESSION_SECRET.
+   */
+  private async withSsoSetUp(account: JoinableAccount): Promise<JoinableAccount> {
+    if (!account.ssoJoin) return account;
+    return (await ssoProviderOf(this.env, account.sso)) ? account : { ...account, ssoJoin: false };
+  }
+
+  /**
+   * The single sign-on provider, with its app's secret opened, for the Worker to sign someone in with, or
+   * null while there's none (`ssoProviderOf`). The secret goes no further than the Worker's memory.
+   */
+  async ssoProvider(): Promise<SsoProvider | null> {
+    return ssoProviderOf(this.env, (await this.joinableAccount())?.sso ?? null);
+  }
+
+  /** Where the single sign-on provider's accounts are linked from, while one is set up (`ssoProvider`), or else null. */
+  private async ssoIssuer(): Promise<string | null> {
+    return (await this.ssoProvider())?.issuer ?? null;
+  }
+
+  /** The single sign-on provider as the Single sign-on card saved it, its secret sealed, for a change to it to keep what it leaves out. */
+  async savedSso(): Promise<SavedSso | null> {
+    return (await this.joinableAccount())?.sso ?? null;
   }
 
   /**
@@ -1238,8 +1337,10 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
-   * What the app asks first: the account, if it's set up, who `credentials` signs in, if anyone, whether
-   * the sign-in page offers to email a code to reset a password, which it does while Ember can send email, and the site key of the
+   * What the app asks first: the account, if it's set up, who `credentials` signs in, if anyone, what it
+   * calls the single sign-on provider the sign-in page offers Sign in with, if it offers one
+   * (`offersSsoSignIn`), whether it offers to
+   * email a code to reset a password, which it does while Ember can send email, and the site key of the
    * Turnstile widget an administrator gave Ember, while it has one (`savedTurnstileKeys`). A page opened
    * at `deployedAddress`, where a deploy puts Ember, which it's null anywhere else, tells Ember where that
    * is.
@@ -1250,18 +1351,21 @@ export class Workspace extends DurableObject<Env> {
   ): Promise<{
     account: Account | null;
     user: Me | null;
+    signInWithSso: string | null;
     passwordResetCodes: boolean;
     turnstileSiteKey: string | null;
   }> {
-    const [account, user] = await Promise.all([
+    const [account, user, signInWithSso] = await Promise.all([
       this.joinableAccount(),
       credentials && this.me(credentials),
+      this.offersSsoSignIn(),
       deployedAddress && this.rememberDeployedAddress(deployedAddress).catch((error) => console.error("Could not remember where a deploy puts Ember", error)),
     ]);
     const turnstile = account && (await this.openedTurnstileKeys(account));
     return {
       account: account && (await this.shownAccount(account)),
       user,
+      signInWithSso,
       passwordResetCodes: account !== null && this.sendsEmail(account),
       turnstileSiteKey: turnstile?.siteKey ?? null,
     };
@@ -1303,6 +1407,35 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
+   * What the sign-in page calls the single sign-on provider, while it offers Sign in with it: while single
+   * sign-on lets its people join, or anyone here is linked to an account there. Null while it offers none.
+   */
+  async offersSsoSignIn(): Promise<string | null> {
+    const [account, provider] = await Promise.all([this.joinableAccount(), this.ssoProvider()]);
+    return provider && (await this.offersSignInAt(provider.issuer, account?.ssoJoin ?? false)) ? provider.name : null;
+  }
+
+  /** Whether signing in at `issuer` is offered: while it `joins` people, or anyone here is linked to an account there. */
+  private async offersSignInAt(issuer: string, joins: boolean): Promise<boolean> {
+    if (joins || this.linkedSites.has(issuer)) return true;
+    const unlinkings = this.unlinkings;
+    if (!(await this.store.anyoneLinked(issuer))) return false;
+    // Until deleting their accounts unlinks the last account there (`forgetUnlinked`).
+    if (unlinkings === this.unlinkings) this.linkedSites.add(issuer);
+    return true;
+  }
+
+  /**
+   * Forgets the providers nobody is linked to an account at anymore (`linkedSites`), once deleting an
+   * account has unlinked theirs: the sign-in page stops offering Sign in with the provider while joining
+   * with it is off and nobody signs in with it.
+   */
+  private async forgetUnlinked(): Promise<void> {
+    this.unlinkings++;
+    for (const site of this.linkedSites) if (!(await this.store.anyoneLinked(site))) this.linkedSites.delete(site);
+  }
+
+  /**
    * Workspace settings as the person `credentials` signs in sees them: "not set up" before first run, or
    * null without a valid session. A guest isn't given the join link's code, since a member's account
    * they made with it would stay once guests are turned away, unless they're an administrator, who
@@ -1317,10 +1450,12 @@ export class Workspace extends DurableObject<Env> {
     const [account, canAdminister] = await Promise.all([this.joinableAccount(), this.store.isAdministrator(session.user.id)]);
     if (!account) return "not set up";
     const invitations = canAdminister ? await this.store.invitations() : [];
+    const sso = canAdminister ? await ssoProviderOf(this.env, account.sso) : null;
     return {
       account: await this.shownAccount(account),
       joinCode: canAdminister || !session.guest ? account.joinCode : null,
       canAdminister,
+
       email: await this.emailSettings(account),
       turnstile: (await this.openedTurnstileKeys(account)) ? "saved" : null,
       invitations,
@@ -1329,6 +1464,7 @@ export class Workspace extends DurableObject<Env> {
       addresses: canAdminister ? { deployed: account.deployedAddress, others: account.otherAddresses } : { deployed: null, others: [] },
       assistant: canAdminister ? await this.assistantSettings(account) : null,
       huddles: canAdminister ? await this.huddlesSettings(account) : null,
+      sso: sso && ssoSettingsOf(sso),
       outsideAi: canAdminister && account.outsideAi,
     };
   }
@@ -1358,6 +1494,7 @@ export class Workspace extends DurableObject<Env> {
         huddleScreens,
         joinLink,
         openSignUp,
+        ssoJoin,
         emailDomainSignUp,
       } = settings ?? {};
       const icons = changedNavigationIcons(account.navigationIcons, navigationIcons ?? {});
@@ -1379,7 +1516,9 @@ export class Workspace extends DurableObject<Env> {
         ...(!sameDomains(otherAddresses, account.otherAddresses) && { otherAddresses }),
         ...(joinLink !== undefined && joinLink !== account.joinLink && { joinLink }),
         ...(openSignUp !== undefined && openSignUp !== account.openSignUp && { openSignUp }),
-        ...(emailDomainSignUp !== undefined && emailDomainSignUp !== account.emailDomainSignUp && { emailDomainSignUp }),
+        ...(ssoJoin !== undefined && ssoJoin !== account.ssoJoin && { ssoJoin }),
+        ...(emailDomainSignUp
+ !== undefined && emailDomainSignUp !== account.emailDomainSignUp && { emailDomainSignUp }),
         ...(emailDomains !== undefined && !sameDomains(emailDomains, account.emailDomains) && { emailDomains }),
         ...(icons && { navigationIcons: icons }),
         ...(emailFrom !== undefined && emailFrom !== account.emailFrom && { emailFrom }),
@@ -1721,6 +1860,22 @@ export class Workspace extends DurableObject<Env> {
       const huddles = app && { appId: app.appId, sealedAppSecret: await seal(this.env.SESSION_SECRET, "sfu-app-secret", app.appSecret), relay: account.huddles?.relay ?? null };
       await this.publishAccount({ ...account, huddles }, (now) => this.store.changeAccount({ huddles }, now));
       return { huddles: await this.huddlesSettings({ huddles }) };
+    });
+  }
+
+  /**
+   * Sets up the single sign-on provider as the person `credentials` signs in, once the Worker has checked
+   * its discovery document, or forgets it, as turning the Single sign-on card off does, answering the
+   * provider as it is then: the deployment's secrets', if they give one. While there's no provider left,
+   * single sign-on is off. "forbidden" unless they're an administrator, and null without a
+   * valid session.
+   */
+  async changeSso(credentials: Credentials, sso: SavedSso | null): Promise<{ sso: SsoSettings | null } | "forbidden" | null> {
+    return this.administerAccount(credentials, async (account) => {
+      const kept = await this.withSsoSetUp({ ...account, sso });
+      await this.publishAccount(kept, (now) => this.store.changeAccount({ sso, ssoJoin: kept.ssoJoin }, now));
+      const provider = await ssoProviderOf(this.env, sso);
+      return { sso: provider && ssoSettingsOf(provider) };
     });
   }
 
@@ -2369,6 +2524,7 @@ export class Workspace extends DurableObject<Env> {
       assistantInstructions: "",
       assistantPromptTemplate: null,
       huddles: null,
+      sso: null,
       outsideAi: false,
       deployedAddress: null,
       otherAddresses: [],
@@ -2597,6 +2753,16 @@ export class Workspace extends DurableObject<Env> {
     return emailAddress === null ? null : this.store.passwordFor(emailAddress);
   }
 
+  /**
+   * Counts a sign-in with the single sign-on provider from `ip` against the same limit as signing in with
+   * a password, before the provider is asked anything: "limited" past the limit, or else when it began
+   * by the Workspace's clock, which what it then says of whoever signed in is no older than.
+   */
+  beginSignInElsewhere(ip: string): "limited" | { begunAt: number } {
+    return this.signInAttempts.attempt(ip) ? { begunAt: Date.now() } : "limited";
+  }
+
+
   /** Whose password `emailAddress` signs in with, and its digest as kept now, for a sign-in that found the one it checked replaced. */
   passwordKept(emailAddress: string): Promise<{ userId: UserId; passwordDigest: string } | null> {
     return this.store.passwordFor(emailAddress);
@@ -2669,6 +2835,167 @@ export class Workspace extends DurableObject<Env> {
       await this.publishPerson(session.user.id);
       return meOf(session);
     });
+  }
+
+  /**
+   * Signs in `member`, who signed in to their account at the single sign-on provider `issuer`, with the
+   * session their cookie's token opens, keeping what `kept` says of the provider's word: as the person
+   * their account there is linked to, whether joining with it is on or not, or else, while it's on, as
+   * someone new, a member in every open room, linked to it, as joining adds someone, called by the first
+   * of their names that isn't an agent's and has no word Blocked words keeps out, else "Member"
+   * (`namelessMember`), which Blocked words doesn't keep out, as it's Ember's word, with a username made
+   * from it (`firstFreeUsername`), which answers "joined". Accounts are linked by the issuer and the
+   * subject there alone, never matched by email address: someone who has an account here already keeps
+   * signing in as they do. Whether the provider lets them in, as of `readAt`, is gone by as a refresh's
+   * is (`settleMembership`), unless the Workspace has gone by a newer read: a member it doesn't is
+   * suspended, their sessions ending, and one it does again is let back. Answers "off" for someone new
+   * while joining with it is off, "refused" for someone linked who has been removed or banned,
+   * "membership" for anyone but an administrator, or someone they invited, whom the provider doesn't let
+   * in, "taken" when someone here has the email address someone new would have, which creates nothing,
+   * and "failed" once another provider, or none, has taken the place of the one they signed in with, or
+   * the card lets in other people than it did (`signInOutdated`). Everyone's workspace sockets hear of
+   * someone new.
+   */
+  async signInElsewhere(issuer: string, member: MemberElsewhere, readAt: number, tokenDigest: string, client: Client, kept: SignInKept): Promise<Me | "joined" | SsoRefusal> {
+    // One at a time, so that two sign-ins of someone new can't both add them, none can overlap turning
+    // joining off, another provider, or a refresh of the same account, and a suspension closes the
+    // sockets it ends before answering.
+    return this.closingSockets(async () => {
+      const account = await this.joinableAccount();
+      if (await this.signInOutdated(issuer, member)) return "failed";
+      const linked = await this.store.linkedPerson(issuer, member.id);
+      if (linked) {
+        await this.keepChecking(kept);
+        if (linked.status === "deactivated" || linked.status === "banned") return "refused";
+        const status = await this.settleMembership(issuer, member.id, linked, member.subscribed, readAt);
+        if (status !== "active") return "membership";
+        // On D1 a role change can overlap it, so it's remembered only if none did.
+        const session = await this.sessions.keep(tokenDigest, () =>
+          this.store.startLinkedSession(linked.userId, sortableId(), tokenDigest, client, new Date().toISOString(), linkedAccountOf(issuer, member), kept),
+        );
+        if (session) this.linkedSites.add(issuer);
+        return session ? meOf(session) : "refused";
+      }
+      if (!account?.ssoJoin) return "off";
+      if (!member.subscribed) return "membership";
+      // Nobody can take an agent's name, which the provider knows nothing of, nor one with a blocked word.
+      const [entries, personal, { check: blocks }] = await Promise.all([this.store.agentEntries(), this.agentStore.names(null), this.blockedWordsNow()]);
+      const agents = [...entries.map((agent) => agent.name), ...personal];
+      const unlikeAgents = (name: string) => !agents.some((agent) => sameName(agent, name));
+      const free = (name: string) => unlikeAgents(name) && !blocks(name);
+      // "Member" is Ember's word, not theirs, so blocking it can't leave them nameless.
+      const name = member.names.find(free) ?? namelessMember(unlikeAgents);
+      const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name }, administrator: false, guest: false, lastActiveAt: Date.now() };
+      // An address the provider didn't verify is kept with the account there, but isn't theirs here, where
+      // it would sign them in to a password reset, and keep its owner from joining with it. Someone here
+      // with it still signs in with their password, as with one it verified.
+      const unverified = !member.emailVerified && member.emailAddress !== null;
+      if (unverified && (await this.store.hasEmailAddress(member.emailAddress!))) return "taken";
+      const person = { ...session.user, username: await this.firstFreeUsername(name, free), emailAddress: unverified ? null : member.emailAddress };
+      let welcomed: DirectRoom[];
+      try {
+        const now = new Date(session.lastActiveAt).toISOString();
+        welcomed = await this.store.createLinkedMember(person, linkedAccountOf(issuer, member), readAt, await this.welcomes(), session.id, tokenDigest, client, now, kept);
+      } catch (error) {
+        if (member.emailAddress !== null && (await this.store.hasEmailAddress(member.emailAddress))) return "taken";
+        throw error;
+      }
+      this.linkedSites.add(issuer);
+      await this.keepChecking(kept);
+      this.sessions.remember(tokenDigest, session);
+      await this.publishPerson(session.user.id);
+      this.tellWelcomed(session.user.id, welcomed);
+      return "joined";
+    });
+  }
+
+  /**
+   * Whether the provider has changed since the Worker signed `member` in at `issuer` with it: another
+   * provider, or none, in place of the one it asked, or a card that lets in other people than the one
+   * whether `member` is let in went by, as one for another app at the provider does, which the ID token
+   * wasn't for. Asked one change at a time with setting it up, so one goes first.
+   */
+  private async signInOutdated(issuer: string, member: MemberElsewhere): Promise<boolean> {
+    const provider = await this.ssoProvider();
+    return provider?.issuer !== issuer || !sameSignInRules(provider, member.letInBy);
+  }
+
+  /**
+   * The username someone new called `name` starts with: `usernameFrom` it, or that with the first number
+   * from 2 that makes it nobody's, nor @ember's name or one that `free` says is an agent's, or null if
+   * no number to 9999 does.
+   */
+  private async firstFreeUsername(name: string, free: (name: string) => boolean): Promise<string | null> {
+    const start = usernameFrom(name);
+    const taken = new Set(await this.store.usernamesStartingWith(start));
+    for (let number = 1; number < 10_000; number++) {
+      const username = number === 1 ? start : `${start}${number}`;
+      if (!taken.has(username) && !isReservedName(username) && free(username)) return username;
+    }
+    return null;
+  }
+
+  /** Keeps asking the single sign-on provider about the account, with the refresh token `kept` has, if it has one, when it's due. */
+  private async keepChecking(kept: SignInKept): Promise<void> {
+    if (kept.refresh) await this.wakeAt(kept.refresh.dueAt);
+  }
+
+  /**
+   * Goes by whether the single sign-on provider `issuer` lets in `linked`, the person their account
+   * there with `subject` is linked to, `subscribed`, as read at `readAt`, unless the Workspace has gone by
+   * a newer read: suspends a member it no longer lets in (`suspendLapsed`), lets back one it lets in
+   * again (`restoreRenewed`), or else records the read. Administrators, and the people they invited, are
+   * let in whatever it says of their groups, and someone removed or banned stays so. Answers their status
+   * then. One change at a time.
+   */
+  private async settleMembership(issuer: string, subject: string, linked: LinkedPerson, subscribed: boolean, readAt: number): Promise<UserStatus> {
+    if (linked.checkedAt > readAt) return linked.status;
+    const change = membershipChange(linked, subscribed);
+
+    if (change === "lapsed") {
+      await this.suspendLapsed(linked.userId, issuer, subject, readAt);
+      return "suspended";
+    }
+    if (change === "renewed") {
+      await this.restoreRenewed(linked.userId, issuer, subject, readAt);
+      return "active";
+    }
+    await this.store.stampMemberships(issuer, [subject], readAt, !subscribed);
+    return linked.status;
+  }
+
+  /**
+   * Suspends the active member `userId`, whom the single sign-on provider `issuer` no longer lets in, as
+   * their account there with `subject` was read at `readAt`: all their sessions end, and their sockets close
+   * for good, here at once and in every room they're in through the outbox, as removing them closes
+   * them, but they stay in their rooms, for when it's renewed. Everyone's workspace sockets hear of it.
+   */
+  private async suspendLapsed(userId: UserId, issuer: string, subject: string, readAt: number): Promise<void> {
+    const now = Date.now();
+    // As when removing someone, until the database says it queued nothing.
+    let queued = true;
+    try {
+      queued = await this.sessions.change(
+        (session) => session.user.id === userId,
+        () => this.store.suspendPerson(userId, issuer, subject, readAt, CloseCode.Revoked, now, new Date(now).toISOString()),
+      );
+    } finally {
+      // Whether or not it saved: the app connects them again if they're still signed in.
+      this.closeSockets(userId, CloseCode.Revoked);
+      if (queued) await this.revocationsQueued(now);
+    }
+    await this.publishPerson(userId);
+  }
+
+  /**
+   * Lets back the suspended member `userId`, whom the provider `issuer` lets in again, as their account
+   * there with `subject` was read at `readAt`, to sign in again, to the rooms they were in and
+
+   * every open room. Everyone's workspace sockets hear of it.
+   */
+  private async restoreRenewed(userId: UserId, issuer: string, subject: string, readAt: number): Promise<void> {
+    await this.store.restorePerson(userId, issuer, subject, readAt, new Date().toISOString());
+    await this.publishPerson(userId);
   }
 
   /** Tells the workspace sockets of `userId` as the people directory now lists them: every socket, or just the ones it lists them to (`publish`). */
@@ -3658,6 +3985,7 @@ export class Workspace extends DurableObject<Env> {
           if (deletion.queued) await this.revocationsQueued(now);
           else if (person.avatar) await this.wakeAt(now);
         }
+        if (person.accounts.length > 0) await this.forgetUnlinked();
         for (const { userId, blocks } of deletion.blockers) this.tell([userId], { type: "blocks.changed", blocks });
         const deleted = { id: person.id, name: DELETED_PERSON_NAME, username: null, bio: null, role: "member", status: "deactivated", updatedAt: deletedAt, agent: false, ownerId: null, keptFor: null, pausedUntil: null } as const;
         this.broadcast({ type: "user.updated", user: await this.directoryUser(deleted) });
@@ -5127,7 +5455,8 @@ export class Workspace extends DurableObject<Env> {
    * What a change to the profile of the person `credentials` signs in checks first, when it gives them
    * `emailAddress`, if it's given, or a new password if `newPassword`: the digest of their password, if
    * they have one and the change is to what they sign in with, which the Worker checks their current
-   * password against, counting it against sign-in's limit for `ip`: "limited" past it. Null without a valid session. The
+   * password against, counting it against sign-in's limit for `ip`: "limited" past it. "sso" for a first
+   * password while single sign-on signs them in (`signsInWithSsoAlone`). Null without a valid session. The
    * passwords themselves stay in the Worker, as at sign-in.
    */
   async profileCheck(
@@ -5135,11 +5464,15 @@ export class Workspace extends DurableObject<Env> {
     ip: string,
     emailAddress: string | undefined,
     newPassword: boolean,
-  ): Promise<{ passwordDigest: string | null } | "limited" | null> {
+  ): Promise<{ passwordDigest: string | null } | "limited" | "sso" | null> {
     const session = await this.session(credentials);
     const signIn = session && (await this.store.signInOf(session.user.id));
     if (!signIn) return null;
-    if (signIn.passwordDigest === null || !changesSignIn(signIn, emailAddress, newPassword)) return { passwordDigest: null };
+    if (signIn.passwordDigest === null) {
+      const person = newPassword ? await this.store.ownProfile(session.user.id) : null;
+      return person && signsInWithSsoAlone(person, await this.ssoIssuer()) ? "sso" : { passwordDigest: null };
+    }
+    if (!changesSignIn(signIn, emailAddress, newPassword)) return { passwordDigest: null };
     return this.signInAttempts.attempt(ip) ? { passwordDigest: signIn.passwordDigest } : "limited";
   }
 
@@ -5148,7 +5481,8 @@ export class Workspace extends DurableObject<Env> {
    * password if it isn't null, answering the profile as it is then: "email address taken" when someone
    * else has the email address, "password needed" when the change is to their email address or password
    * and they have a password whose digest isn't `checked`, the one the Worker checked their current
-   * password against (`profileCheck`), or null without a valid session. A blank email address or bio is
+   * password against (`profileCheck`), "sso" for a first password while single sign-on signs them in, as
+   * `profileCheck` answers too, or null without a valid session. A blank email address or bio is
    * saved as none, so any number of people can be without one. It writes only what differs. A new
    * password ends their other sessions: their sockets close and are told to reconnect, here at once and
    * in every room they're in through the outbox, and their push subscriptions are forgotten but this
@@ -5166,7 +5500,7 @@ export class Workspace extends DurableObject<Env> {
     passwordDigest: string | null,
     checked: string | null,
     pushEndpoint: string | null,
-  ): Promise<YourProfile | "email address taken" | "password needed" | "name reserved" | NameRefusal | "username taken" | null> {
+  ): Promise<YourProfile | "email address taken" | "password needed" | "sso" | "name reserved" | NameRefusal | "username taken" | null> {
     return this.closingSockets(async () => {
       // Checked in line, unlike most changes: a password reset ahead of it ends their sessions, and a
       // save whose session was still valid before then mustn't put back a password of its own.
@@ -5191,6 +5525,9 @@ export class Workspace extends DurableObject<Env> {
       if (person.password && changesSignIn(person, changes.emailAddress, passwordDigest !== null) && (await this.store.signInOf(user.id))?.passwordDigest !== checked) {
         return "password needed";
       }
+      // Read again here too, since a provider can be set up meanwhile.
+      if (passwordDigest !== null && signsInWithSsoAlone(person, await this.ssoIssuer())) return "sso";
+
       if (profile.emailAddress !== person.emailAddress && profile.emailAddress !== null && (await this.store.personWithEmailAddress(profile.emailAddress))) {
         return "email address taken";
       }
@@ -5837,8 +6174,8 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
-   * Delivers what's due in the outbox, at most `DELIVERIES_PER_RUN` rows, revocations first, and sets
-   * the alarm for whatever is due next.
+   * Delivers what's due in the outbox, at most `DELIVERIES_PER_RUN` rows, revocations first, then asks
+   * the single sign-on provider about the accounts due, and sets the alarm for whatever is due next.
    */
   override async alarm(): Promise<void> {
     const revocations = await this.deliverRevocations((now) => this.store.dueRevocations(now, DELIVERIES_PER_RUN));
@@ -5846,8 +6183,151 @@ export class Workspace extends DurableObject<Env> {
     const reindexes = await this.deliverReindexes(DELIVERIES_PER_RUN - revocations - purges);
     await this.deliverReaders();
     await this.deletePictures(DELIVERIES_PER_RUN - revocations - purges - reindexes);
+    await this.checkSsoAccounts();
     await this.scheduleDelivery();
   }
+
+  /**
+   * Asks the single sign-on provider again about the accounts linked at it that are due, as many as a run
+   * asks about, with the refresh token each sign-in kept: one it no longer takes, as once someone has been
+   * removed or signed out there, ends the sessions that account signed in, though it suspends nobody,
+   * since a sign-out looks the same, and one it takes keeps the token it gives in its place, to ask again in an
+
+   * hour, and goes by what it says now of whether the account is in a group the card lets in by the time
+   * it answers, as a sign-in goes by it (`settleMembership`), unless the card asks about groups otherwise
+   * by then, when it's asked again in a few minutes. An account it doesn't answer for is asked again in a few
+   * minutes, for a day (`settleUnanswered`). Refresh tokens at any other issuer are forgotten, and all of
+   * them wait while there's no provider.
+   */
+  private async checkSsoAccounts(): Promise<void> {
+    const provider = await this.ssoProvider();
+    // Without a provider, as while its secret doesn't open, the tokens wait for it rather than go.
+    if (!provider) return this.store.putOffRefreshes(Date.now(), Date.now() + SSO_CHECK_MS);
+    const due = await this.store.dueRefreshes(provider.issuer, Date.now(), SSO_CHECKS_PER_RUN);
+    if (due.length === 0) return;
+    const discovery = await discover(provider.issuer);
+    for (const { subject, sealedToken, failingSince } of due) {
+      const token = await unseal(this.env.SESSION_SECRET, "sso-refresh-token", sealedToken);
+      if (token === null) {
+        await this.store.settleRefresh(provider.issuer, subject, sealedToken, null);
+        continue;
+      }
+      const readAt = Date.now();
+      const answer = typeof discovery === "object" && discovery !== null ? await refreshTokens(provider, discovery, token) : null;
+      if (answer === null || typeof discovery !== "object" || discovery === null) {
+        await this.settleUnanswered(provider.issuer, subject, sealedToken, sealedToken, failingSince, readAt);
+      } else if (answer === "invalid") {
+        // The provider no longer vouches for the account, as once someone is removed there, or signs out,
+        // or their token expires unused, which it doesn't say apart: the sessions it signed in end. A
+        // sign-in since, which kept a token of its own, is the provider's word after this one.
+        await this.endUnvouched(provider.issuer, subject, sealedToken, failingSince);
+      } else if (answer.idToken === null && discovery.userinfoEndpoint === null) {
+        // Taking the refresh token is all such a provider says: the account is still there.
+        const given = answer.refreshToken === null ? sealedToken : await seal(this.env.SESSION_SECRET, "sso-refresh-token", answer.refreshToken);
+        await this.store.settleRefresh(provider.issuer, subject, sealedToken, { sealedToken: given, dueAt: Date.now() + SSO_CHECK_MS });
+      } else {
+        const given = answer.refreshToken === null ? sealedToken : await seal(this.env.SESSION_SECRET, "sso-refresh-token", answer.refreshToken);
+        const claims = await claimsOf(provider, discovery, answer, null);
+        // An answer whose ID token doesn't check out, or that names someone else, is no answer.
+        if (claims?.sub !== subject) {
+          await this.settleUnanswered(provider.issuer, subject, sealedToken, given, failingSince, readAt);
+          continue;
+        }
+        // One at a time with sign-ins, as ending the sessions is: one that kept its token since has the
+        // provider's word after this one. The groups go by the card as it is by then, and not at all once
+        // the provider, or its app, has been forgotten or replaced while it answered, which would suspend
+        // people by the word of an app that no longer signs anyone in, with nothing to ask again that
+        // restores them.
+        // A card that asks about groups otherwise by then may need the userinfo endpoint's word, which
+        // the card as it was asked didn't wait for (`toldAlike`): the provider is asked again soon, by it.
+        await this.closingSockets(async () => {
+          const setUp = await this.ssoProvider();
+          const current = setUp?.issuer === provider.issuer && setUp.clientId === provider.clientId ? setUp : null;
+          const halfTold = current !== null && !toldAlike(provider, current);
+          const dueAt = Date.now() + (halfTold ? SSO_RETRY_MS : SSO_CHECK_MS);
+          const settled = await this.store.settleRefresh(provider.issuer, subject, sealedToken, { sealedToken: given, dueAt });
+          if (!settled || current === null || halfTold) return;
+          // A refreshed ID token says the groups as signing in's did, so one without them puts its person in
+          // none, but a refresh without one has only the userinfo endpoint's word, which may leave them out,
+          // as Entra's always does, and then says nothing of them.
+          const saysGroups = current.allowedGroups.length === 0 || answer.idToken !== null || claims[current.groupsClaim] !== undefined;
+          const linked = saysGroups ? await this.store.linkedPerson(provider.issuer, subject) : null;
+          if (linked) await this.settleMembership(provider.issuer, subject, linked, isAllowed(current, claims), readAt);
+        });
+      }
+    }
+  }
+
+  /**
+   * Keeps asking the provider at `issuer` about the account with `subject` in a few minutes, with `keep`
+   * in place of the refresh token `asked`, while it hasn't answered for a day since `failingSince`, or
+   * now. After that, it stops asking, and the sessions the account signed in end, which signing in with
+   * it again starts anew.
+   */
+  private async settleUnanswered(issuer: string, subject: string, asked: string, keep: string, failingSince: number | null, readAt: number): Promise<void> {
+    const since = failingSince ?? readAt;
+    if (readAt - since < SSO_GIVE_UP_MS) {
+      await this.store.settleRefresh(issuer, subject, asked, { sealedToken: keep, dueAt: Date.now() + SSO_RETRY_MS, failingSince: since });
+    } else {
+      console.error("The single sign-on provider hasn't answered for an account's refresh token in a day, so the sessions it signed in end.");
+      await this.endUnvouched(issuer, subject, asked, since);
+
+    }
+  }
+
+  /**
+   * Stops asking the provider at `issuer` about the account with `subject` with the refresh token `asked`,
+   * and ends the sessions it signed in, unless a sign-in has kept another token since. Those it signed in while the provider was asked end too, since
+   * their sign-ins kept no token of their own, without which nothing would ask after them again. Should
+   * ending them fail, the token is put back, to try again in a few minutes, as having failed since
+   * `failingSince`.
+   */
+  private endUnvouched(issuer: string, subject: string, asked: string, failingSince: number | null): Promise<void> {
+    // One at a time with sign-ins, so that none keeps its token between forgetting this one and ending them.
+    return this.closingSockets(async () => {
+      if (!(await this.store.settleRefresh(issuer, subject, asked, null))) return;
+      try {
+        await this.endLoggedOut(issuer, { subject, sid: null, startedBy: Date.now() });
+      } catch (error) {
+        await this.store.restoreRefresh(issuer, subject, asked, Date.now() + SSO_RETRY_MS, failingSince);
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Ends the sessions that accounts at the single sign-on provider `issuer` signed in, as a back-channel
+   * logout from it names them (`loggedOut`): its session there, or whoever is linked to the account it
+   * names, or both. Their sockets close and are told to reconnect, here at once and in every room through
+   * the outbox, as signing out closes them, and anyone left without a session has their push
+   * subscriptions forgotten. Answers how many sessions it ended.
+   */
+  async logOutElsewhere(issuer: string, loggedOut: LoggedOut): Promise<number> {
+    return this.closingSockets(() => this.endLoggedOut(issuer, loggedOut));
+  }
+
+  /** The same, from inside a change that's closing sockets (`closingSockets`). */
+  private async endLoggedOut(issuer: string, loggedOut: LoggedOut): Promise<number> {
+    const people = await this.store.loggedOutPeople(issuer, loggedOut);
+    if (people.length === 0) return 0;
+    const now = Date.now();
+    let done: LoggedOutSessions | null = null;
+    try {
+      done = await this.sessions.change(
+        (session) => people.includes(session.user.id),
+        () => this.store.endLoggedOutSessions(issuer, loggedOut, CloseCode.Reconnect, now),
+      );
+      return done.ended.length;
+    } finally {
+      // Whether or not it saved: without its answer, every socket of theirs reconnects, and those whose
+      // sessions didn't end are let in again.
+      const closing = done?.ended.map(({ id }) => sessionTag(id)) ?? people;
+      for (const tag of closing) this.closeSockets(tag, CloseCode.Reconnect);
+      if (done?.queued ?? true) await this.revocationsQueued(now);
+    }
+  }
+
+
 
   /**
    * Sends rooms the revocations `read` finds, each room its own in one call, once the delivery before
