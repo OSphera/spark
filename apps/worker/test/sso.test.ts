@@ -198,8 +198,10 @@ function fakeProvider() {
       return Response.json({ keys });
     }
     if (url === TOKEN && request.method === "POST") {
-      if (request.headers.get("Authorization") !== `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`) return Response.json({ error: "invalid_client" }, { status: 401 });
       const form = new URLSearchParams(body);
+      // The app's secret comes as Basic credentials, or in the body to a provider that takes it only there.
+      const inBody = form.get("client_id") === CLIENT_ID && form.get("client_secret") === CLIENT_SECRET && !request.headers.has("Authorization");
+      if (!inBody && request.headers.get("Authorization") !== `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`) return Response.json({ error: "invalid_client" }, { status: 401 });
       if (form.get("grant_type") === "authorization_code") {
         await provider.exchanging;
         const given = provider.codes.get(form.get("code") ?? "");
@@ -1060,5 +1062,31 @@ describe("Checking accounts with their refresh tokens", () => {
     expect(after!.refresh_due_at).toBeGreaterThan(Date.now() + 4 * 60 * 1000);
     expect(after!.refresh_due_at).toBeLessThan(Date.now() + 6 * 60 * 1000);
     expect(await signsIn(session)).toBe(true);
+  });
+
+  it("works end to end with a provider that sends no email address, lists groups by id and takes the app's secret only in the body", async () => {
+    // As Commonsfield's core plans to be: a subject made for this app, a public name, groups by id, no address.
+    const [chapter, other] = ["0mxg8a2k4b6c8d0e", "0mxg8a2k4b6c8d0f"];
+    provider.discovery = { token_endpoint_auth_methods_supported: ["client_secret_post"] };
+    const administrator = await setUpWithSso({ allowedGroups: chapter });
+    const member: Person = { sub: "p7Qw2mZr9xLk4Tn8Vb3Hc6Jd1Fs5Ga0Ye2Ui4Oo7Pa", name: "Mary Jackson", groups: [chapter] };
+    const response = await signInWithSso(member, { returnTo: "/rooms" });
+    const me = await signedInAs(response);
+    expect(locationOf(response)).toBe(`${origin}/welcome?return_to=%2Frooms`);
+    expect(await workspaceSql("SELECT username, email_address, password_digest FROM users WHERE id = ?", me.id)).toEqual([
+      { username: "maryjackson", email_address: null, password_digest: null },
+    ]);
+    expect(await workspaceSql("SELECT email_address FROM identities")).toEqual([{ email_address: null }]);
+    const [exchange] = tokenRequests();
+    expect(new URLSearchParams(exchange!.body).get("client_secret")).toBe(CLIENT_SECRET);
+    // Someone in another group only is turned away.
+    expect(locationOf(await signInWithSso({ sub: "q8Rx3nAs0yMl5Uo9Wc4Id7Ke2Gt6Hb1Zf3Vj5Pp8Qb", name: "Someone Else", groups: [other] }))).toBe(backToSignIn("membership"));
+    // The hourly check goes by the ids too, without an address.
+    const session = await ssoSession(member);
+    provider.people.set(member.sub, { ...member, groups: [other] });
+    await due();
+    expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
+    expect(await signsIn(session)).toBe(false);
+    expect(await statusOf(administrator, me.id)).toBe("suspended");
   });
 });
