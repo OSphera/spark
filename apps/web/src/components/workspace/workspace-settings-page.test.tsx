@@ -28,6 +28,7 @@ import {
 import { blockedWordUnmatchable } from "@ember/protocol/blocked-words";
 import { RELAY_WITHOUT_HUDDLES, type HuddleRelaySetup, type HuddlesSetup } from "@ember/protocol/huddles";
 import type { Reports } from "@ember/protocol/reports";
+import type { SsoSettings, SsoSetup } from "@ember/protocol/sso";
 import { FlashProvider } from "@/components/flash";
 import { Sheet } from "@/components/ui/sheet";
 import { AccountContext } from "@/hooks/use-account";
@@ -51,6 +52,7 @@ import {
 import { CONFIRM_REMOVE } from "./people-list";
 import { workspaceSectionPath, type WorkspaceSection } from "./settings-navigation";
 import { CHANGES_SAVED } from "./settings-page";
+import { CONFIRM_FORGET_SSO } from "./sso-settings";
 import { CONFIRM_OPEN } from "./ways-to-join";
 import { WorkspaceSettingsPage } from "./workspace-settings-page";
 
@@ -61,9 +63,10 @@ vi.mock("@/lib/previews", () => ({
 const JOIN_CODE = "aB3d-Ef5h-iJ7k";
 const NEW_JOIN_CODE = "Zy9x-Wv8u-Ts7r";
 const asAdministrator: WorkspaceSettings = {
-  account: { name: "Analytical Engines", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
+  account: { name: "Analytical Engines", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, ssoJoin: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
   joinCode: JOIN_CODE,
   canAdminister: true,
+  sso: null,
   turnstile: null,
   assistant: null,
   huddles: null,
@@ -131,7 +134,7 @@ const LOGO = "/account/logo?v=20261017120000";
 
 /** Answers the page's requests as the server would for `settings`, or as `answers` says. */
 function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, removed, ordered, logoSaved, sectioned }: Answers = {}) {
-  let { account, emailDomains: keptDomains, email, turnstile, huddles } = settings;
+  let { account, emailDomains: keptDomains, email, turnstile, huddles, sso } = settings;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = `${init?.method ?? "GET"} ${String(input)}`;
     const person = request.match(/^PATCH \/api\/account\/users\/(.+)$/);
@@ -148,7 +151,7 @@ function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, r
     }
     switch (request) {
       case "GET /api/account":
-        return Response.json({ ...settings, account, emailDomains: keptDomains, email, turnstile, huddles });
+        return Response.json({ ...settings, account, emailDomains: keptDomains, email, turnstile, huddles, sso });
       case "PATCH /api/account": {
         if (saved) return saved();
         const {
@@ -178,6 +181,7 @@ function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, r
           customDomain,
           joinLink: changed?.joinLink ?? account.joinLink,
           openSignUp: changed?.openSignUp ?? account.openSignUp,
+          ssoJoin: changed?.ssoJoin ?? account.ssoJoin,
           // The workspace shows Email domain's domains only while it's on, as the Worker does.
           emailDomainSignUp,
           emailDomains: emailDomainSignUp ? keptDomains : [],
@@ -204,6 +208,16 @@ function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, r
       case "DELETE /api/account/turnstile_keys":
         turnstile = null;
         return Response.json({ turnstile });
+      case "PUT /api/account/sso": {
+        const { issuer = sso?.issuer ?? "", clientId = sso?.clientId ?? "", name, scopes, groupsClaim, allowedGroups } = JSON.parse(String(init?.body)) as SsoSetup;
+        sso = { source: sso?.source ?? "saved", issuer, clientId, name, scopes, groupsClaim, allowedGroups };
+        return Response.json({ sso });
+      }
+      case "DELETE /api/account/sso":
+        // Removing the provider turns single sign-on off, as the Worker does.
+        sso = null;
+        account = { ...account, ssoJoin: false };
+        return Response.json({ sso });
       case "PUT /api/account/huddles":
         // The relay's TURN key is the account's, so it's kept through a change of app.
         huddles = { appId: (JSON.parse(String(init?.body)) as HuddlesSetup).appId, relayKeyId: huddles?.relayKeyId ?? null };
@@ -1133,12 +1147,12 @@ describe("Ways to join", () => {
   const signUpLink = () => screen.queryByRole("textbox", { name: "Share so anyone can sign up" });
   const OPEN_OVERRIDES = "Set aside while Open lets anyone join.";
 
-  it("gives administrators Who can join: Open, Join link and Email domain, each with a switch and whom it lets in, and no Memberful nor Single sign-on", async () => {
+  it("gives administrators Who can join: Open, Join link, Email domain and Single sign-on, each with a switch and whom it lets in, and no Memberful", async () => {
     serve(asAdministrator);
     showPage();
     const ways = await screen.findByRole("region", { name: "Who can join" });
     expect(within(ways).getByRole("heading", { level: 2, name: "Who can join" })).toBeInTheDocument();
-    expect(within(ways).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Open", "Join link", "Email domain"]);
+    expect(within(ways).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Open", "Join link", "Email domain", "Single sign-on"]);
     const open = await way("Open");
     expect(open).not.toBeChecked();
     expect(open).toHaveAccessibleDescription("Anyone can create an account at Ember's sign-up page.");
@@ -1152,8 +1166,11 @@ describe("Ways to join", () => {
     expect(emailDomain).toHaveAccessibleDescription(
       "People with an email address at your domains join with a link Ember emails them. Ember can't send email yet, so turning this on sets that up first.",
     );
-    for (const name of ["Memberful", "Members only", "Single sign-on", "SSO only"]) expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
-    expect(ways).not.toHaveTextContent(/Memberful|single sign-on/i);
+    const sso = await way("Single sign-on");
+    expect(sso).not.toBeChecked();
+    expect(sso).toHaveAccessibleDescription("Let people join and sign in with Okta, Entra ID, Google Workspace, or another identity provider.");
+    for (const name of ["Memberful", "Members only", "SSO only"]) expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+    expect(ways).not.toHaveTextContent(/Memberful/);
     // Each shows its settings while it's on.
     expect(within(screen.getByRole("region", { name: "Join link" })).getByRole("textbox", { name: "Share to invite more people" })).toBeInTheDocument();
     expect(signUpLink()).not.toBeInTheDocument();
@@ -1174,7 +1191,7 @@ describe("Ways to join", () => {
     expect(screen.getByRole("link", { name: "Show sign-up link QR code" })).toBeInTheDocument();
 
     // The join link and Email domain keep their settings, greyed out.
-    for (const name of ["Join link", "Email domain"]) {
+    for (const name of ["Join link", "Email domain", "Single sign-on"]) {
       expect(await way(name)).toBeDisabled();
       expect(await way(name)).toHaveAccessibleDescription(OPEN_OVERRIDES);
     }
@@ -1316,6 +1333,97 @@ describe("Ways to join", () => {
     expect(await screen.findByRole("textbox", { name: "Share so anyone can sign up" })).toHaveValue(`${location.origin}/join`);
     expect(screen.queryByRole("textbox", { name: "Share to invite more people" })).not.toBeInTheDocument();
     expect(screen.queryByText("Only the people administrators invite can join.")).not.toBeInTheDocument();
+  });
+});
+
+describe("Single sign-on", () => {
+  showingSection("membership-settings");
+  const PROVIDER: SsoSettings = {
+    source: "saved",
+    issuer: "https://example.zitadel.cloud",
+    clientId: "290871046598765432",
+    name: "Acme",
+    scopes: [],
+    groupsClaim: "groups",
+    allowedGroups: [],
+  };
+  const withSso: WorkspaceSettings = { ...asAdministrator, sso: PROVIDER };
+  const withAccount = (settings: WorkspaceSettings, changes: Partial<Account>): WorkspaceSettings => ({ ...settings, account: { ...settings.account, ...changes } });
+  const way = (name: string) => screen.findByRole("switch", { name });
+
+  it("opens Set up single sign-on as it's turned on before a provider is set up, then turns it on once that's saved", async () => {
+    serve(asAdministrator);
+    const { onAccountChanged, user } = showPage();
+    await user.click(await way("Single sign-on"));
+    const setup = await screen.findByRole("dialog", { name: "Set up single sign-on" });
+    expect(saved()).toEqual([]);
+    await user.type(within(setup).getByLabelText("Issuer URL"), PROVIDER.issuer);
+    await user.type(within(setup).getByLabelText("Client ID"), PROVIDER.clientId);
+    await user.type(within(setup).getByLabelText("Client Secret"), "s3cr3t");
+    await user.click(within(setup).getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onAccountChanged).toHaveBeenLastCalledWith({ ...asAdministrator.account, ssoJoin: true }));
+    expect(saved()).toEqual([{ settings: { ssoJoin: true } }]);
+    expect(await way("Single sign-on")).toHaveAccessibleDescription(/^People sign in at https:\/\/example\.zitadel\.cloud using the Sign in with SSO button/);
+    expect(screen.queryByRole("switch", { name: "SSO only" })).not.toBeInTheDocument();
+  });
+
+  it("turns nothing on when Set up single sign-on is closed without saving", async () => {
+    serve(asAdministrator);
+    const { user } = showPage();
+    await user.click(await way("Single sign-on"));
+    await user.click(within(await screen.findByRole("dialog", { name: "Set up single sign-on" })).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await way("Single sign-on")).not.toBeChecked();
+    expect(saved()).toEqual([]);
+  });
+
+  it("turns off at once, leaving the other ways as they are", async () => {
+    serve(withAccount(withSso, { ssoJoin: true }));
+    const confirm = vi.spyOn(window, "confirm");
+    const { user } = showPage();
+    await user.click(await way("Single sign-on"));
+    await waitFor(() => expect(saved()).toEqual([{ settings: { ssoJoin: false } }]));
+    expect(confirm).not.toHaveBeenCalled();
+    for (const name of ["Open", "Join link", "Email domain"]) expect(await way(name)).toBeEnabled();
+  });
+
+  it("hears of the provider set up in another tab as single sign-on is turned on there, rather than saying none is set up", async () => {
+    showPage();
+    const on = await way("Single sign-on");
+    const loads = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => `${init?.method ?? "GET"} ${String(input)}` === "GET /api/account").length;
+    expect(loads()).toBe(1);
+
+    serve(withSso);
+    act(() => workspaceSays({ ...asAdministrator.account, ssoJoin: true }));
+    expect(on).toBeChecked();
+    await waitFor(() => expect(on).toHaveAccessibleDescription(/^People sign in at https:\/\/example\.zitadel\.cloud using the Sign in with Acme button\./));
+    expect(screen.getByRole("button", { name: "Change settings" })).toBeInTheDocument();
+    expect(loads()).toBe(2);
+    expect(saved()).toEqual([]);
+  });
+
+  it("is set aside while Open lets anyone join", async () => {
+    serve(withAccount(withSso, { openSignUp: true }));
+    showPage();
+    expect(await way("Single sign-on")).toBeDisabled();
+    expect(await way("Single sign-on")).toHaveAccessibleDescription("Set aside while Open lets anyone join.");
+  });
+
+  it("removes the provider once you confirm, which turns single sign-on off", async () => {
+    serve(withAccount(withSso, { ssoJoin: true }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { user } = showPage();
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(window.confirm).toHaveBeenCalledWith(CONFIRM_FORGET_SSO);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Change settings" })).not.toBeInTheDocument());
+  });
+
+  it("isn't shown to members, who hear that new people join with single sign-on while no other way lets anyone in", async () => {
+    serve({ ...asAdministrator, canAdminister: false, account: { ...asAdministrator.account, joinLink: false, ssoJoin: true } });
+    showPage(asLinus);
+    expect(await screen.findByText("New people join with single sign-on.")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Single sign-on" })).not.toBeInTheDocument();
   });
 });
 

@@ -74,6 +74,7 @@ import type { AgentAccess, AgentProfile, AgentRoom } from "@ember/protocol/agent
 import type { AppId } from "@ember/protocol/apps";
 import { DEFAULT_GROUPING_MINUTES, isGroupingMinutes, type GroupingMinutes } from "@ember/protocol/grouping";
 import { ALL_HUDDLE_SOUNDS, DEFAULT_HUDDLE_VIDEO, isHuddleVideoQuality, PAST_HUDDLES_LISTED, type HuddleSoundChanges, type HuddleSounds, type HuddleVideoQuality, type LiveHuddle, type PastHuddle } from "@ember/protocol/huddles";
+import { DEFAULT_GROUPS_CLAIM, DEFAULT_SSO_NAME } from "@ember/protocol/sso";
 import { SPECIAL_MENTIONS, type SpecialMention } from "@ember/richtext";
 import { statement, type Db, type Statement } from "./db";
 import type { StoredPicture } from "./files/pictures";
@@ -98,8 +99,9 @@ export const ACTIVE = 0;
 export const DEACTIVATED = 1;
 export const BANNED = 2;
 /**
- * For a member suspended while an outside membership of theirs had lapsed, as Ember's Memberful did.
- * Nothing suspends anyone now, but a deployment may still have such members.
+ * For a member suspended while the single sign-on provider doesn't let them in, as while they're in no
+ * group the Single sign-on card lets in, until it does again. Ember's Memberful suspended members too,
+ * and a deployment may still have such members.
  */
 export const SUSPENDED = 3;
 /** The role for everyone who neither runs the workspace nor is a bot. */
@@ -136,6 +138,7 @@ export const NEW_ACCOUNT_LOOKS = {
   customDomain: null,
   joinLink: true,
   openSignUp: false,
+  ssoJoin: false,
   emailDomainSignUp: false,
   emailDomains: [] as string[],
   navigationIcons: {},
@@ -167,6 +170,8 @@ export interface JoinableAccount extends Omit<Account, "logo" | "huddles"> {
   assistantPromptTemplate: string | null;
   /** The SFU app huddles run through, while an administrator has them on, or else null. */
   huddles: SavedHuddles | null;
+  /** The single sign-on provider an administrator set up, or else null. */
+  sso: SavedSso | null;
   /** Whether AI apps may connect to Ember as the people in it, which an administrator turns on. Off until one does. */
   outsideAi: boolean;
   /** Where a deploy puts Ember, as the latest page opened there told it, or null until one has (`EmberAddresses.deployed`). */
@@ -181,6 +186,21 @@ export interface JoinableAccount extends Omit<Account, "logo" | "huddles"> {
 export interface SavedTurnstileKeys {
   siteKey: string;
   sealedSecretKey: string;
+}
+
+/**
+ * The single sign-on provider as the account keeps it: its issuer and the app registered there, its
+ * secret sealed (`seal`), each null while the deployment's secrets give them, and what the Single
+ * sign-on card sets besides (`SsoSettings`).
+ */
+export interface SavedSso {
+  issuer: string | null;
+  clientId: string | null;
+  sealedClientSecret: string | null;
+  name: string;
+  scopes: string[];
+  groupsClaim: string;
+  allowedGroups: string[];
 }
 
 /**
@@ -249,8 +269,8 @@ export interface NewAccount {
  * What `WorkspaceStore.changeAccount` changes: the name, the tagline, the settings workspace settings'
  * switches change, huddles' video quality, the custom domain and the ones it moved away from, the
  * navigation icons whose slots change, the From address, the sealed Resend API key, Turnstile's keys,
- * the SFU app huddles run through, the domains Email domain lets in, and the words Blocked words keeps
- * out.
+ * the SFU app huddles run through, the single sign-on provider, the domains Email domain lets in, and
+ * the words Blocked words keeps out.
  */
 export type AccountChange = Partial<
   Pick<
@@ -270,12 +290,15 @@ export type AccountChange = Partial<
     | "otherAddresses"
     | "joinLink"
     | "openSignUp"
+    | "ssoJoin"
     | "emailDomainSignUp"
+
     | "emailDomains"
     | "emailFrom"
     | "resendApiKey"
     | "turnstileKeys"
     | "huddles"
+    | "sso"
     | "blockedWords"
   >
 > & {
@@ -343,6 +366,8 @@ export interface OwnProfileEntry extends ProfileEntry {
   avatar: StoredPicture | null;
   /** Whether they have a password, which changing their email address or password then asks for. */
   password: boolean;
+  /** The accounts elsewhere they sign in with, as one at the single sign-on provider. */
+  accounts: LinkedAccount[];
   /** How much @ember thinks and how long it answers them, and the model it answers with, as they picked. */
   picks: AssistantPicks;
 }
@@ -356,6 +381,72 @@ export interface AssistantPicks {
   length: AnswerLength | null;
   model: string | null;
 }
+
+/** Someone who signs in with an account at the single sign-on provider, which no account here is linked to yet. */
+export interface NewLinkedPerson {
+  id: UserId;
+  name: string;
+  /** The username they start with, or null for none. */
+  username: string | null;
+  /** Their email address, as the provider gave it, or null for one Spark doesn't keep. */
+  emailAddress: string | null;
+}
+
+/**
+ * An account elsewhere, as `issuer`, the single sign-on provider's issuer, and `subject`, its subject
+ * there, name it, and what it says of itself: its name and email address there, or null for either it
+ * didn't say, or Spark didn't keep.
+ */
+export interface LinkedAccount {
+  issuer: string;
+  subject: string;
+  name: string | null;
+  emailAddress: string | null;
+}
+
+/**
+ * What a sign-in with an account elsewhere keeps of the provider's word besides what the account says of
+ * itself: the provider's session it came from (OpenID Connect's `sid`), if it named one, and the refresh
+ * token it gave, sealed (`seal`), to ask it again with at `dueAt`, if it gave one.
+ */
+export interface SignInKept {
+  sid: string | null;
+  refresh: { sealedToken: string; dueAt: number } | null;
+}
+
+/** Who a back-channel logout signs out: everyone signed in with the account `subject` names, or with the provider's session `sid`, or with both, by `startedBy`. */
+export interface LoggedOut {
+  subject: string | null;
+  sid: string | null;
+  /** The sessions it ends are those started by then, in milliseconds, so that one signed in after the provider said so stays. */
+  startedBy: number;
+}
+
+/** The sessions a back-channel logout ended, and whether it queued any revocations to close their sockets in rooms. */
+export interface LoggedOutSessions {
+  ended: Array<{ id: string; userId: UserId }>;
+  queued: boolean;
+}
+
+/** A refresh token the Workspace is due to ask the single sign-on provider with: the account it's for, and the token, sealed. */
+export interface DueRefresh {
+  subject: string;
+  sealedToken: string;
+  /** Since when the provider hasn't answered for it, in milliseconds since the epoch, or null while it has. */
+  failingSince: number | null;
+}
+
+/** The person an account elsewhere is linked to, as signing in with it finds them. */
+export interface LinkedPerson {
+  userId: UserId;
+  /** Whether they can sign in, as only active people do, or why not. */
+  status: UserStatus;
+  /** Whether they need a membership to be let in, as everyone does but administrators and the people they invited. */
+  membershipNeeded: boolean;
+  /** When their membership was last read, by the Workspace's clock: as a sign-in began, or a refresh asked the provider. */
+  checkedAt: number;
+}
+
 
 /** What someone signs in with: their email address, and their password's digest, or null without one. */
 export interface StoredSignIn {
@@ -753,6 +844,12 @@ const INSERT_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_addr
   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /**
+ * Whether someone needs no membership at the single sign-on provider: an administrator, or someone who
+ * joined with an invitation. Their account there leaving its groups doesn't suspend them.
+ */
+const NEEDS_NO_MEMBERSHIP = `(users.role = ${ADMINISTRATOR} OR users.invited_by IS NOT NULL)`;
+
+/**
  * The same, for someone who signed in, unless they've stopped being active since, or their password
  * has been reset since it was checked.
  */
@@ -761,6 +858,20 @@ const INSERT_SESSION_IF_UNCHANGED = `INSERT INTO sessions (id, user_id, token_di
 
 /** Keeps a digest made now of the password someone signed in with, in place of the one checked, unless it has changed since. */
 const REHASH_PASSWORD = `UPDATE users SET password_digest = ? WHERE id = ? AND password_digest = ?`;
+
+/**
+ * The same, for someone signing in with an account elsewhere that's linked to them, unless they've
+ * stopped being active, recording its issuer, ?7, and the provider's session it came from, ?8, if any.
+ */
+const INSERT_LINKED_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_address, user_agent, last_active_at, created_at, updated_at, identity_issuer, identity_sid)
+  SELECT ?1, id, ?2, ?3, ?4, ?5, ?5, ?5, ?7, ?8 FROM users WHERE id = ?6 AND status = ${ACTIVE}`;
+
+/** The same, for someone new who signed in with an account elsewhere, whom the same batch adds. */
+const INSERT_IDENTITY_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_address, user_agent, last_active_at, created_at, updated_at, identity_issuer, identity_sid)
+  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8)`;
+
+/** Keeps the refresh token ?3, sealed, that a single sign-on provider gave for the account at issuer ?1 with subject ?2, to ask it again with at ?4, as a sign-in that just had its word. */
+const KEEP_REFRESH_TOKEN = `UPDATE identities SET refresh_token = ?3, refresh_due_at = ?4, refresh_failing_since = NULL WHERE issuer = ?1 AND subject = ?2`;
 
 /** What `email_links.kind` holds for an invitation, and for a link someone asked for with an address at the email domains. */
 const INVITATION = "'invitation'";
@@ -895,6 +1006,52 @@ const passwordIn = ([row]: PasswordRow[]) => (row ? { userId: row.id, passwordDi
 
 /** The lowercase email addresses, among those in ?1, a JSON array, that someone has whatever their case. */
 const TAKEN_EMAIL_ADDRESSES = `SELECT lower(email_address) AS email_address FROM users WHERE lower(email_address) IN (SELECT lower(value) FROM json_each(?1))`;
+
+/**
+ * The people the accounts at issuer ?1 with the subjects ?2, a JSON array, are linked to, with when each
+ * account's membership was last read.
+ */
+const LINKED_PEOPLE = `SELECT identities.subject, users.id, users.status, NOT ${NEEDS_NO_MEMBERSHIP} AS membership_needed, identities.checked_at
+  FROM identities JOIN users ON users.id = identities.user_id WHERE identities.issuer = ?1 AND identities.subject IN (SELECT value FROM json_each(?2))`;
+
+/**
+ * Records that the memberships of the accounts at issuer ?1 with the subjects ?2, a JSON array, were read
+ * at ?3, lapsed if ?4 is 1, unless they were since. A read at the same moment as one before, as linking an
+ * account records its first, is recorded too.
+ */
+const STAMP_MEMBERSHIPS = `UPDATE identities SET checked_at = ?3, lapsed = ?4 WHERE issuer = ?1 AND subject IN (SELECT value FROM json_each(?2)) AND checked_at <= ?3`;
+
+/** Keeps what the account at issuer ?1 with subject ?2 says of itself now, its name ?3 and email address ?4, recording when, ?5, if either has changed. */
+const REFRESH_IDENTITY = `UPDATE identities SET name = ?3, email_address = ?4, updated_at = ?5
+  WHERE issuer = ?1 AND subject = ?2 AND (name IS NOT ?3 OR email_address IS NOT ?4)`;
+
+/**
+ * The sessions a back-channel logout ends, of those signed in with an account at issuer ?1 and started by
+ * ?4: those that came from the provider's session ?2, those of whoever the account with subject ?3 is
+ * linked to, or those that are both, each a query of its own, since SQLite can't use an index through
+ * `? IS NULL OR`. Each names all four, so that each binds the same values.
+ */
+const LOGGED_OUT_BY_SID = `sessions.identity_issuer = ?1 AND sessions.identity_sid = ?2 AND ?3 IS NULL AND sessions.created_at <= ?4`;
+const LOGGED_OUT_BY_SUBJECT = `sessions.identity_issuer = ?1 AND ?2 IS NULL AND sessions.created_at <= ?4
+  AND sessions.user_id IN (SELECT user_id FROM identities WHERE issuer = ?1 AND subject = ?3)`;
+const LOGGED_OUT_BY_BOTH = `sessions.identity_issuer = ?1 AND sessions.identity_sid = ?2 AND sessions.created_at <= ?4
+  AND sessions.user_id IN (SELECT user_id FROM identities WHERE issuer = ?1 AND subject = ?3)`;
+
+/** Which of those `loggedOut` names. */
+const loggedOutBy = ({ subject, sid }: LoggedOut) => (subject === null ? LOGGED_OUT_BY_SID : sid === null ? LOGGED_OUT_BY_SUBJECT : LOGGED_OUT_BY_BOTH);
+
+
+/** The statements that end the sessions `loggedOut` (one of the four above) names, queuing their sockets' revocations with prefix ?5, code ?6, due at ?7. */
+const loggingOut = (loggedOut: string) => ({
+  queue: `INSERT INTO pending_revocations (room_id, tag, code, due_at)
+    SELECT memberships.room_id, ?5 || sessions.id, ?6, ?7 FROM sessions JOIN memberships ON memberships.user_id = sessions.user_id
+    WHERE ${loggedOut} RETURNING id`,
+  // Someone left with no session anywhere has no browser that should hear their pushes.
+  forgetPushes: `DELETE FROM push_subscriptions WHERE user_id IN (SELECT sessions.user_id FROM sessions WHERE ${loggedOut})
+    AND NOT EXISTS (SELECT 1 FROM sessions AS kept WHERE kept.user_id = push_subscriptions.user_id
+      AND kept.id NOT IN (SELECT sessions.id FROM sessions WHERE ${loggedOut}))`,
+  end: `DELETE FROM sessions WHERE ${loggedOut} RETURNING id, user_id`,
+});
 
 /**
  * The same, for someone signing in with a sign-in link, unless they're no longer active, or are a guest
@@ -1186,6 +1343,40 @@ function turnstileKeysIn(settings: Record<string, unknown> | null): SavedTurnsti
 }
 
 /**
+ * The single sign-on provider, which the account's settings keep as `sso`, `{ issuer, client_id,
+ * client_secret, name, scopes, groups_claim, allowed_groups }`, the secret sealed,
+ * or null while there's none.
+ */
+function ssoIn(settings: Record<string, unknown> | null): SavedSso | null {
+  const kept = settings?.sso;
+  if (typeof kept !== "object" || kept === null) return null;
+  const { issuer, client_id, client_secret, name, scopes, groups_claim, allowed_groups } = kept as Record<string, unknown>;
+  const textOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+  const texts = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  return {
+    issuer: textOrNull(issuer),
+    clientId: textOrNull(client_id),
+    sealedClientSecret: textOrNull(client_secret),
+    name: typeof name === "string" && name !== "" ? name : DEFAULT_SSO_NAME,
+    scopes: texts(scopes),
+    groupsClaim: typeof groups_claim === "string" && groups_claim !== "" ? groups_claim : DEFAULT_GROUPS_CLAIM,
+    allowedGroups: texts(allowed_groups),
+  };
+}
+
+/** The same, as the account's settings keep it. */
+const storedSso = (sso: SavedSso | null) =>
+  sso && {
+    issuer: sso.issuer,
+    client_id: sso.clientId,
+    client_secret: sso.sealedClientSecret,
+    name: sso.name,
+    scopes: sso.scopes,
+    groups_claim: sso.groupsClaim,
+    allowed_groups: sso.allowedGroups,
+  };
+
+/**
  * The Realtime SFU app huddles run through, which the account's settings keep as `huddles`,
  * `{ app_id, app_secret }`, the secret sealed, or null while huddles are off. The TURN key their relay
  * goes by is kept with it, as `relay`, so that turning huddles off forgets both.
@@ -1330,6 +1521,9 @@ function joinsWithLinkIn(settings: Record<string, unknown> | null): boolean {
 
 /** Whether anyone may sign up without a link, which the account's settings keep as `open_sign_up`: only while the setting is present. */
 const signsUpOpenlyIn = (settings: Record<string, unknown> | null) => isPresent(settings?.open_sign_up);
+
+/** Whether the single sign-on provider's people join with it, which the account's settings keep as `sso_join`: only while the setting is present. */
+const joinsWithSsoIn = (settings: Record<string, unknown> | null) => isPresent(settings?.sso_join);
 
 /** Whether people may join with an address at the email domains, which the account's settings keep as `email_domain_sign_up`: only while the setting is present. */
 const signsUpWithEmailDomainIn = (settings: Record<string, unknown> | null) => isPresent(settings?.email_domain_sign_up);
@@ -2421,6 +2615,8 @@ const SET_EMAIL_FROM = setSetting("email_from");
 const SET_RESEND_API_KEY = setSetting("resend_api_key");
 const SET_TURNSTILE_KEYS = setSetting("turnstile_keys");
 const SET_HUDDLES = setSetting("huddles");
+const SET_SSO = setSetting("sso");
+const SET_SSO_JOIN = setSetting("sso_join");
 const SET_ASSISTANT = setSetting("assistant");
 
 /**
@@ -3143,6 +3339,8 @@ const PERSON_WITH_PROFILE = `SELECT ${DIRECTORY_COLUMNS}, email_address FROM use
 /** The same, with the avatar they've uploaded, and whether they have a password, which people without one keep as none or blank. */
 const OWN_PROFILE = `SELECT ${DIRECTORY_COLUMNS}, email_address, avatar_key, avatar_variant,
     coalesce(password_digest, '') <> '' AS password,
+    (SELECT json_group_array(json_object('issuer', issuer, 'subject', subject, 'name', identities.name, 'emailAddress', identities.email_address))
+      FROM identities WHERE identities.user_id = users.id) AS accounts,
     assistant_thinking, assistant_answer_length, assistant_model
   FROM users WHERE id = ?`;
 
@@ -3641,6 +3839,7 @@ export class WorkspaceStore {
       customDomain: customDomainIn(settings),
       joinLink: joinsWithLinkIn(settings),
       openSignUp: signsUpOpenlyIn(settings),
+      ssoJoin: joinsWithSsoIn(settings),
       emailDomainSignUp: signsUpWithEmailDomainIn(settings),
       emailDomains: emailDomainsIn(settings),
       navigationIcons: navigationIconsIn(settings),
@@ -3654,6 +3853,7 @@ export class WorkspaceStore {
       assistantInstructions: assistantInstructionsIn(settings),
       assistantPromptTemplate: assistantPromptTemplateIn(settings),
       huddles: huddlesIn(settings),
+      sso: ssoIn(settings),
       outsideAi: isPresent(settings?.outside_ai),
       deployedAddress: deployedAddressIn(settings),
       otherAddresses: otherAddressesIn(settings),
@@ -3663,9 +3863,9 @@ export class WorkspaceStore {
 
   /**
    * Changes the workspace's name, tagline, settings, custom domain and the ones it moved away from,
-   * navigation icons, From address, Resend API key, Turnstile's keys, huddles' SFU app, email domains and
-   * blocked words, as `change` has them, in one batch. Blocked words aren't recorded as a change, since pages
-   * don't show them, so the logo's address stays as it is.
+   * navigation icons, From address, Resend API key, Turnstile's keys, huddles' SFU app, the single
+   * sign-on provider, email domains and blocked words, as `change` has them, in one batch. Blocked words
+   * aren't recorded as a change, since pages don't show them, so the logo's address stays as it is.
    */
   async changeAccount(
     {
@@ -3684,6 +3884,7 @@ export class WorkspaceStore {
       otherAddresses,
       joinLink,
       openSignUp,
+      ssoJoin,
       emailDomainSignUp,
       emailDomains,
       navigationIcons,
@@ -3691,6 +3892,7 @@ export class WorkspaceStore {
       resendApiKey,
       turnstileKeys,
       huddles,
+      sso,
       blockedWords,
     }: AccountChange,
     now: string,
@@ -3711,6 +3913,7 @@ export class WorkspaceStore {
       ...(otherAddresses === undefined ? [] : [statement(REMEMBER_OTHER_ADDRESSES, JSON.stringify(otherAddresses))]),
       ...(joinLink === undefined ? [] : [statement(SET_JOIN_LINK, JSON.stringify(joinLink), now)]),
       ...(openSignUp === undefined ? [] : [statement(SET_OPEN_SIGN_UP, JSON.stringify(openSignUp), now)]),
+      ...(ssoJoin === undefined ? [] : [statement(SET_SSO_JOIN, JSON.stringify(ssoJoin), now)]),
       ...(emailDomainSignUp === undefined ? [] : [statement(SET_EMAIL_DOMAIN_SIGN_UP, JSON.stringify(emailDomainSignUp), now)]),
       ...(emailDomains === undefined ? [] : [statement(SET_EMAIL_DOMAINS, JSON.stringify(emailDomains), now)]),
       ...(navigationIcons === undefined ? [] : [statement(CHANGE_NAVIGATION_ICONS, JSON.stringify(navigationIconsPatch(navigationIcons)), now)]),
@@ -3718,6 +3921,7 @@ export class WorkspaceStore {
       ...(resendApiKey === undefined ? [] : [statement(SET_RESEND_API_KEY, JSON.stringify(resendApiKey), now)]),
       ...(turnstileKeys === undefined ? [] : [statement(SET_TURNSTILE_KEYS, JSON.stringify(turnstileKeys && { site_key: turnstileKeys.siteKey, secret_key: turnstileKeys.sealedSecretKey }), now)]),
       ...(huddles === undefined ? [] : [statement(SET_HUDDLES, JSON.stringify(huddles && storedHuddles(huddles)), now)]),
+      ...(sso === undefined ? [] : [statement(SET_SSO, JSON.stringify(storedSso(sso)), now)]),
       ...(blockedWords === undefined ? [] : [statement(REMEMBER_BLOCKED_WORDS, JSON.stringify(blockedWords))]),
     ]);
   }
@@ -3822,9 +4026,215 @@ export class WorkspaceStore {
     return welcomedBy(person, welcomes, results.at(-2) as Array<{ id: RoomId }>, now);
   }
 
+  /**
+   * Adds someone who signed in with `account`, an account at the single sign-on provider, as a member with no
+   * password, linked to it, with their session, in every open room, spending the links to their email
+   * address and starting the DMs `welcomes` lists, as `createMember` adds someone who joins. If someone
+   * has their email address already, or the account is linked to someone already, a unique index refuses
+   * its statement, and so the whole batch.
+   */
+  async createLinkedMember(
+    person: NewLinkedPerson,
+    account: LinkedAccount,
+    checkedAt: number,
+    welcomes: Welcome[],
+    sessionId: string,
+    tokenDigest: string,
+    client: Client,
+    now: string,
+    kept: SignInKept,
+  ): Promise<DirectRoom[]> {
+    const results = await this.db.batch([
+      statement(
+        `INSERT INTO users (id, name, username, email_address, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        person.id,
+        person.name,
+        person.username,
+        person.emailAddress,
+        now,
+        now,
+      ),
+      statement(
+        `INSERT INTO identities (issuer, subject, user_id, checked_at, created_at, updated_at, name, email_address, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        account.issuer,
+        account.subject,
+        person.id,
+        checkedAt,
+        now,
+        now,
+        account.name,
+        account.emailAddress,
+        "sso",
+      ),
+      ...this.keepingRefresh(account, kept),
+      statement(INSERT_IDENTITY_SESSION, sessionId, person.id, tokenDigest, client.ip, client.userAgent, now, account.issuer, kept.sid),
+      statement(GRANT_OPEN_ROOMS_TO_USER, person.id, now, now),
+      statement(SPEND_EMAIL_LINKS, person.emailAddress),
+      ...welcoming(person.id, welcomes, now),
+    ]);
+    return welcomedBy(person, welcomes, results.at(-2) as Array<{ id: RoomId }>, now);
+  }
+
   /** Everyone already here whom a DM is to welcome someone who joins to (`WELCOMERS`). */
   async welcomers(): Promise<User[]> {
     return this.db.all<User>(WELCOMERS);
+  }
+
+  /**
+   * The person the account elsewhere that `issuer` and `subject` name is linked to, whatever their status,
+   * or null for nobody.
+
+   */
+  async linkedPerson(issuer: string, subject: string): Promise<LinkedPerson | null> {
+    return (await this.linkedPeople(issuer, [subject])).get(subject) ?? null;
+  }
+
+  /** The people the accounts at `issuer` with `subjects` are linked to, whatever their status, by subject, leaving out those linked to nobody, as `linkedPerson` finds them. */
+  async linkedPeople(issuer: string, subjects: string[]): Promise<Map<string, LinkedPerson>> {
+    const rows = await this.db.all<{ subject: string; id: UserId; status: number; membership_needed: number; checked_at: number }>(
+      LINKED_PEOPLE,
+      issuer,
+      JSON.stringify(subjects),
+    );
+    return new Map(
+      rows.map((row) => [
+        row.subject,
+        {
+          userId: row.id,
+          status: STATUSES[row.status] ?? "active",
+          membershipNeeded: row.membership_needed === 1,
+          checkedAt: row.checked_at,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Starts a session for someone who signed in with `account`, an account elsewhere that's linked to
+   * them, unless they've stopped being active, keeping what the account says of itself now, and what
+   * `kept` says of the provider's word.
+   */
+  async startLinkedSession(
+    userId: UserId,
+    sessionId: string,
+    tokenDigest: string,
+    client: Client,
+    now: string,
+    account: LinkedAccount,
+    kept: SignInKept,
+  ): Promise<StoredSession | null> {
+    const results = await this.db.batch([
+      statement(INSERT_LINKED_SESSION, sessionId, tokenDigest, client.ip, client.userAgent, now, userId, account.issuer, kept.sid),
+      statement(REFRESH_IDENTITY, account.issuer, account.subject, account.name, account.emailAddress, now),
+      ...this.keepingRefresh(account, kept),
+      statement(SESSION, tokenDigest),
+    ]);
+    const [row] = results.at(-1) as SessionRow[];
+    return row ? storedSession(row) : null;
+  }
+
+  /** The statement that keeps the refresh token `kept` has for `account`, if it has one, to ask the provider with when it's due. */
+  private keepingRefresh(account: LinkedAccount, kept: SignInKept): Statement[] {
+    return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [];
+  }
+
+  /** The people with sessions a back-channel logout from `issuer` ends (`endLoggedOutSessions`), as it names them. */
+  async loggedOutPeople(issuer: string, loggedOut: LoggedOut): Promise<UserId[]> {
+    const { subject, sid } = loggedOut;
+    const startedBy = new Date(loggedOut.startedBy).toISOString();
+    const rows = await this.db.all<{ user_id: UserId }>(`SELECT DISTINCT sessions.user_id FROM sessions WHERE ${loggedOutBy(loggedOut)}`, issuer, sid, subject, startedBy);
+    if (subject === null || rows.length > 0) return rows.map((row) => row.user_id);
+    // Whoever the account is linked to, though they have no session it signed in, whose cached ones may be.
+    const [linked] = await this.db.all<{ user_id: UserId }>(`SELECT user_id FROM identities WHERE issuer = ? AND subject = ?`, issuer, subject);
+    return linked ? [linked.user_id] : [];
+  }
+
+  /**
+   * Ends the sessions signed in with an account at `issuer` that `loggedOut` names, in one transaction:
+   * queues closing their sockets with `code` in every room their people are in, due at `dueAt`, and
+   * forgets the push subscriptions of anyone it leaves without a session. Answers the sessions it ended,
+   * and whether it queued any revocations.
+   */
+  async endLoggedOutSessions(issuer: string, named: LoggedOut, code: CloseCode, dueAt: number): Promise<LoggedOutSessions> {
+    const loggedOut = loggingOut(loggedOutBy(named));
+    const { subject, sid } = named;
+    const startedBy = new Date(named.startedBy).toISOString();
+    const [queued, , ended] = await this.db.batch([
+      // Before the sessions go, which each finds what it does by.
+      statement(loggedOut.queue, issuer, sid, subject, startedBy, SESSION_TAG_PREFIX, code, dueAt),
+      statement(loggedOut.forgetPushes, issuer, sid, subject, startedBy),
+      statement(loggedOut.end, issuer, sid, subject, startedBy),
+    ]);
+    return { ended: (ended as Array<{ id: string; user_id: UserId }>).map((row) => ({ id: row.id, userId: row.user_id })), queued: queued!.length > 0 };
+  }
+
+  /**
+   * Forgets the refresh tokens of every issuer but `issuer`, the provider's, as nothing asks with them,
+   * and answers up to `limit` of those at `issuer` due by `now`, those due longest first.
+   */
+  async dueRefreshes(issuer: string, now: number, limit: number): Promise<DueRefresh[]> {
+    const [, due] = await this.db.batch([
+      statement(`UPDATE identities SET refresh_token = NULL, refresh_due_at = NULL WHERE refresh_due_at IS NOT NULL AND issuer <> ?`, issuer),
+      statement(
+        `SELECT subject, refresh_token, refresh_failing_since FROM identities WHERE refresh_due_at <= ? AND issuer = ? AND refresh_token IS NOT NULL ORDER BY refresh_due_at LIMIT ?`,
+        now,
+        issuer,
+        limit,
+      ),
+    ]);
+    return (due as Array<{ subject: string; refresh_token: string; refresh_failing_since: number | null }>).map((row) => ({
+      subject: row.subject,
+      sealedToken: row.refresh_token,
+      failingSince: row.refresh_failing_since,
+    }));
+  }
+
+  /**
+   * Puts the refresh token `sealedToken` back for the account at `issuer` with `subject`, due at `dueAt`,
+   * with since when the provider hasn't answered for it, `failingSince`, as acting on settling it failed,
+   * unless a sign-in has kept another since.
+   */
+  async restoreRefresh(issuer: string, subject: string, sealedToken: string, dueAt: number, failingSince: number | null): Promise<void> {
+    await this.db.run(
+      `UPDATE identities SET refresh_token = ?3, refresh_due_at = ?4, refresh_failing_since = ?5 WHERE issuer = ?1 AND subject = ?2 AND refresh_token IS NULL`,
+      issuer,
+      subject,
+      sealedToken,
+      dueAt,
+      failingSince,
+    );
+  }
+
+  /**
+   * Puts off asking with the refresh tokens due by `now` until `until`, keeping them, as while there's no
+   * provider to ask, which may be back, as once a secret that didn't open is set up again.
+   */
+  async putOffRefreshes(now: number, until: number): Promise<void> {
+    await this.db.run(`UPDATE identities SET refresh_due_at = ? WHERE refresh_due_at <= ?`, until, now);
+  }
+
+  /**
+   * Keeps what asking the provider with the refresh token `asked` came to, for the account at `issuer`
+   * with `subject`: the token it gave in its place, sealed, or `asked` again, to ask with at `dueAt`, with
+   * since when it hasn't answered, `failingSince`, if it hasn't, or neither, once it no longer takes it.
+   * Unless a sign-in has kept another since, which stays. Whether it kept it.
+   */
+  async settleRefresh(issuer: string, subject: string, asked: string, next: { sealedToken: string; dueAt: number; failingSince?: number } | null): Promise<boolean> {
+    const settled = await this.db.all(
+      `UPDATE identities SET refresh_token = ?4, refresh_due_at = ?5, refresh_failing_since = ?6 WHERE issuer = ?1 AND subject = ?2 AND refresh_token = ?3 RETURNING subject`,
+      issuer,
+      subject,
+      asked,
+      next?.sealedToken ?? null,
+      next?.dueAt ?? null,
+      next?.failingSince ?? null,
+    );
+    return settled.length > 0;
+  }
+
+  /** Whether anyone, whatever their status, has an account at `issuer` linked to them. */
+  async anyoneLinked(issuer: string): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM identities WHERE issuer = ? LIMIT 1`, issuer)).length > 0;
   }
 
   /** Whether anyone has exactly this email address, whatever their status. */
@@ -4220,6 +4630,46 @@ export class WorkspaceStore {
     return reconnections!.length > 0;
   }
 
+  /**
+   * Suspends the active member `userId`, whom the single sign-on provider `issuer` no longer lets in, as
+   * their account there with `subject` was read at `readAt`, in one transaction: queues closing each of
+   * their sessions' sockets with `code` in every room they're in, due at `dueAt`, as removing them does,
+   * ends their sessions, forgets their push subscriptions, marks them suspended, recording when, and
+   * records the read. Their rooms, messages, role and avatar stay, for when it's renewed. Answers whether
+   * it queued any.
+   */
+  async suspendPerson(userId: UserId, issuer: string, subject: string, readAt: number, code: CloseCode, dueAt: number, now: string): Promise<boolean> {
+    const [queued] = await this.db.batch([
+      // Before their sessions go, which it finds their sockets by.
+      statement(QUEUE_PERSON_SESSION_REVOCATIONS, SESSION_TAG_PREFIX, code, dueAt, userId),
+      statement(`DELETE FROM sessions WHERE user_id = ?`, userId),
+      statement(`DELETE FROM push_subscriptions WHERE user_id = ?`, userId),
+      statement(`UPDATE users SET status = ${SUSPENDED}, updated_at = ? WHERE id = ? AND status = ${ACTIVE}`, now, userId),
+      statement(STAMP_MEMBERSHIPS, issuer, JSON.stringify([subject]), readAt, 1),
+    ]);
+    return queued!.length > 0;
+  }
+
+  /**
+   * Lets back the suspended member `userId`, whom the single sign-on provider `issuer` lets in again,
+
+   * as their account there with `subject` was read at `readAt`, in one transaction: makes them active,
+   * recording when, puts them in the open rooms made while they were suspended, as joining puts someone
+   * in every open room, and records the read.
+   */
+  async restorePerson(userId: UserId, issuer: string, subject: string, readAt: number, now: string): Promise<void> {
+    await this.db.batch([
+      statement(`UPDATE users SET status = ${ACTIVE}, updated_at = ? WHERE id = ? AND status = ${SUSPENDED}`, now, userId),
+      statement(GRANT_OPEN_ROOMS_TO_USER, userId, now, now),
+      statement(STAMP_MEMBERSHIPS, issuer, JSON.stringify([subject]), readAt, 0),
+    ]);
+  }
+
+  /** Records that the memberships of the accounts at `issuer` with `subjects` were read at `readAt`, lapsed or not, unless they were since. */
+  async stampMemberships(issuer: string, subjects: string[], readAt: number, lapsed: boolean): Promise<void> {
+    if (subjects.length > 0) await this.db.run(STAMP_MEMBERSHIPS, issuer, JSON.stringify(subjects), readAt, lapsed ? 1 : 0);
+  }
+
   /** Every IP address a ban blocks. */
   async bannedAddresses(): Promise<string[]> {
     return (await this.db.all<{ ip_address: string }>(`SELECT DISTINCT ip_address FROM bans`)).map((row) => row.ip_address);
@@ -4361,11 +4811,15 @@ export class WorkspaceStore {
       reindex: number | null;
       readers: number | null;
       picture: number | null;
+      membership: number | null;
+      catchUp: number | null;
+      refresh: number | null;
     }>(
       `SELECT (SELECT min(due_at) FROM pending_revocations) AS revocation, (${NEXT_PURGE_DUE}) AS purge, (SELECT min(due_at) FROM pending_reindexes) AS reindex,
-        (SELECT min(due_at) FROM pending_readers) AS readers, (SELECT min(due_at) FROM pending_picture_deletions) AS picture`,
+        (SELECT min(due_at) FROM pending_readers) AS readers, (SELECT min(due_at) FROM pending_picture_deletions) AS picture, (SELECT min(due_at) FROM membership_checks) AS membership,
+        (SELECT min(due_at) FROM membership_catch_ups) AS catchUp, (SELECT min(refresh_due_at) FROM identities) AS refresh`,
     );
-    const due = [row?.revocation, row?.purge, row?.reindex, row?.readers, row?.picture].filter((time) => typeof time === "number");
+    const due = [row?.revocation, row?.purge, row?.reindex, row?.readers, row?.picture, row?.membership, row?.catchUp, row?.refresh].filter((time) => typeof time === "number");
     return due.length > 0 ? Math.min(...due) : null;
   }
 
@@ -5149,6 +5603,15 @@ export class WorkspaceStore {
   }
 
   /**
+   * The usernames that start with `start`, whatever their owners' status: a range of the index on them,
+   * since `{` sorts after every character a username can have.
+   */
+  async usernamesStartingWith(start: string): Promise<string[]> {
+    const rows = await this.db.all<{ username: string }>(`SELECT username FROM users WHERE username >= ?1 AND username < ?1 || '{'`, start);
+    return rows.map((row) => row.username);
+  }
+
+  /**
    * Adds an agent as `agent` has it, in one batch: a bot without a token, so that no key opens anything as
    * it, with its avatar if it has one, whom it's kept for, unless everyone can ask it, what makes it an
    * agent, and its memberships of every open room, or of the open rooms picked, of those there are: of
@@ -5535,12 +5998,14 @@ export class WorkspaceStore {
 
   /** Someone with their profile and the avatar they've uploaded, whatever their status, or null if nobody has id `userId`. */
   async ownProfile(userId: UserId): Promise<OwnProfileEntry | null> {
-    const [row] = await this.db.all<DirectoryRow & AvatarColumns & PickColumns & { email_address: string | null; password: number }>(
+    const [row] = await this.db.all<DirectoryRow & AvatarColumns & PickColumns & { email_address: string | null; password: number; accounts: string }>(
       OWN_PROFILE,
       userId,
     );
     if (!row) return null;
-    return { ...directoryEntry(row), emailAddress: row.email_address, avatar: avatarOf(row), password: row.password === 1, picks: assistantPicksOf(row) };
+    const accounts = JSON.parse(row.accounts) as LinkedAccount[];
+    return { ...directoryEntry(row), emailAddress: row.email_address, avatar: avatarOf(row), password: row.password === 1, accounts, picks: assistantPicksOf(row) };
+
   }
 
   /** How much `userId` picked for @ember to think, how long its answers to them are and the model it answers them with, or null for nobody. */

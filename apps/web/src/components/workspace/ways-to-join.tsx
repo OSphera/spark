@@ -18,11 +18,12 @@ import { sendsEmail } from "./email-settings";
 import { InviteLink, ShareableLink } from "./invite-link";
 import { EMAIL_SIGN_UP_LINK, emailSignUpUrl, SIGN_UP_LINK, signUpUrl } from "./join-link";
 import { workspaceSectionPath } from "./settings-navigation";
+import { SingleSignOnSettings } from "./sso-settings";
 import { SetUpTurnstile } from "./turnstile-settings";
 
 // The ways for new people to join, at the top of Membership: for administrators, a card for each, Open,
-// Join link and Email domain, whose switch saves as it's flipped, and which shows the way's settings
-// while it's on. Open lets anyone in, so while it's on the ways it overrides are greyed out, keeping
+// Join link, Email domain and Single sign-on, whose switch saves as it's flipped, and which shows the
+// way's settings while it's on. Open lets anyone in, so while it's on the ways it overrides are greyed out, keeping
 // their settings for when it's off. Members see the links that let people in.
 
 /** What turning on Open asks first, since it lets anyone in. */
@@ -34,7 +35,7 @@ const OPEN_OVERRIDES = "Set aside while Open lets anyone join.";
 const CARD = "flex flex-col gap-3 rounded-[10px] border bg-surface px-[2ch] py-4 text-start max-md:px-3";
 const NOTE = "text-[0.8em] text-muted-foreground max-md:text-[12px]";
 
-type WaySetting = keyof Pick<AccountSettings, "openSignUp" | "joinLink" | "emailDomainSignUp">;
+type WaySetting = keyof Pick<AccountSettings, "openSignUp" | "joinLink" | "emailDomainSignUp" | "ssoJoin">;
 
 const ASKS_FIRST: Partial<Record<WaySetting, string>> = { openSignUp: CONFIRM_OPEN };
 
@@ -48,12 +49,18 @@ interface Props {
   onSetUpEmail: (then?: () => void) => void;
   /** Opens Set up Turnstile, whose check lifts the limits that stand in for it. */
   onSetUpTurnstile: () => void;
+  /** Opens Set up single sign-on, calling `then`, if given, once it closes with the provider saved. */
+  onSetUpSso: (then?: () => void) => void;
+  /** Shows the provider as removing it left it. */
+  onSsoForgotten: (sso: WorkspaceSettings["sso"]) => void;
+  /** Says why removing the provider failed, as the workspace's alerts do. */
+  onFailed: (error: unknown) => void;
   /** The join link, with its buttons, which its card shows while it's on. */
   joinLink: ReactNode;
 }
 
 /** Who can join, for administrators: a card for each way, with its switch, and its settings while it's on. */
-export function WaysToJoin({ settings, saveSwitch, saveEmailDomains, onSetUpEmail, onSetUpTurnstile, joinLink }: Props) {
+export function WaysToJoin({ settings, saveSwitch, saveEmailDomains, onSetUpEmail, onSetUpTurnstile, onSetUpSso, onSsoForgotten, onFailed, joinLink }: Props) {
   const account = useAccount();
   // The domains Email domain keeps, which the workspace shows only while it's on: as it last showed them,
   // saved here or in another tab, or else as the page loaded them. Set as it renders, rather than after,
@@ -65,6 +72,7 @@ export function WaysToJoin({ settings, saveSwitch, saveEmailDomains, onSetUpEmai
   const open = moved.openSignUp ?? account.openSignUp;
   const link = moved.joinLink ?? account.joinLink;
   const emailDomain = moved.emailDomainSignUp ?? account.emailDomainSignUp;
+  const sso = moved.ssoJoin ?? account.ssoJoin;
   // Open sets the others aside while it's on, until turning it off is saved.
   const openOverrides = open || account.openSignUp;
 
@@ -130,6 +138,15 @@ export function WaysToJoin({ settings, saveSwitch, saveEmailDomains, onSetUpEmai
         onSetUpTurnstile={onSetUpTurnstile}
         setAside={openOverrides ? OPEN_OVERRIDES : null}
       />
+      <SingleSignOnSettings
+        sso={settings.sso}
+        checked={sso}
+        onCheckedChange={switchTo("ssoJoin")}
+        setAside={openOverrides ? OPEN_OVERRIDES : null}
+        onSetUp={onSetUpSso}
+        onForgotten={onSsoForgotten}
+        onFailed={onFailed}
+      />
     </section>
   );
 }
@@ -185,7 +202,7 @@ export function HowPeopleJoin({ joinCode }: { joinCode: string | null }) {
   // Open lets anyone in, people at the email domains too.
   const emailDomain = !open && signsUpWithEmailDomain(account);
   if (!open && linkCode === null && !emailDomain) {
-    return <p className="text-start">Only the people administrators invite can join.</p>;
+    return <p className="text-start">{account.ssoJoin ? "New people join with single sign-on." : "Only the people administrators invite can join."}</p>;
   }
   return (
     <div className="flex flex-col gap-4">
