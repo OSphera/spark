@@ -985,6 +985,8 @@ What a self-hoster should know, beyond keeping the setup password and link to th
   localhost, and on a Worker with neither, setup is open or closed as [Deploying](#deploying) says.
 - `EMBER_GUEST_SIGN_IN=true` lets anyone with the address in with just a name, so keep it to
   `wrangler dev`, as `.dev.vars.example` says.
+- `SPARK_ALLOW_DUPLICATE_ROOM_NAMES=true` lets two rooms share a name, which Spark otherwise refuses
+  (OSphera/spark#28). Only the e2e suite's server sets it; leave it unset.
 - With Open on, anyone who finds the address can make an account, with any email address, create
   rooms unless Must be admin to create new rooms is on, and notify a room with @channel and @here,
   and everyone with @everyone, unless the switches beside it keep those to administrators.

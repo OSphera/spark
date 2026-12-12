@@ -55,7 +55,7 @@ export default defineConfig<MobileOptions>({
       command: [
         `node -e "require('node:fs').rmSync('e2e/.wrangler/state', { recursive: true, force: true })"`,
         "pnpm --filter @ember/web build",
-        `pnpm --filter @ember/worker exec wrangler dev -c ../../wrangler.jsonc --ip 127.0.0.1 --port ${port} --var SESSION_SECRET:e2e-only-not-a-secret --var EMBER_GUEST_SIGN_IN:true --var EMBER_RECOVERY_TOKEN:${RECOVERY_TOKEN} --var EMBER_SETUP_TOKEN:${SETUP_TOKEN} --persist-to ../../e2e/.wrangler/state`,
+        `pnpm --filter @ember/worker exec wrangler dev -c ../../wrangler.jsonc --ip 127.0.0.1 --port ${port} --var SESSION_SECRET:e2e-only-not-a-secret --var EMBER_GUEST_SIGN_IN:true --var SPARK_ALLOW_DUPLICATE_ROOM_NAMES:true --var EMBER_RECOVERY_TOKEN:${RECOVERY_TOKEN} --var EMBER_SETUP_TOKEN:${SETUP_TOKEN} --persist-to ../../e2e/.wrangler/state`,
       ].join(" && "),
       cwd: path.resolve(import.meta.dirname, ".."),
       url: `${baseURL}/api/health`,
@@ -77,7 +77,7 @@ export default defineConfig<MobileOptions>({
         `node -e "require('node:fs').rmSync('e2e/.wrangler/settings-state', { recursive: true, force: true })"`,
         [
           `pnpm --filter @ember/worker exec wrangler dev -c ../../wrangler.jsonc --ip 127.0.0.1 --port ${SETTINGS_SERVER_PORT} --local-protocol https`,
-          `--var SESSION_SECRET:e2e-only-not-a-secret --var EMBER_SETUP_TOKEN:${SETUP_TOKEN}`,
+          `--var SESSION_SECRET:e2e-only-not-a-secret --var SPARK_ALLOW_DUPLICATE_ROOM_NAMES:true --var EMBER_SETUP_TOKEN:${SETUP_TOKEN}`,
           `--var RESEND_API_URL:http://127.0.0.1:${RESEND_API_PORT} --var TURNSTILE_SITEVERIFY_URL:http://127.0.0.1:${SITEVERIFY_PORT}`,
           `--var CLOUDFLARE_ACCOUNT_ID:${AI_GATEWAY_ACCOUNT.accountId} --var REALTIME_SFU_URL:http://127.0.0.1:${SFU_PORT}`,
           "--persist-to ../../e2e/.wrangler/settings-state",

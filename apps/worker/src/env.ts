@@ -41,6 +41,8 @@ export interface Env {
   SESSION_SECRET: string;
   /** "true" lets anyone sign in with just a name, for tests and demos. Leave it unset otherwise. */
   EMBER_GUEST_SIGN_IN?: string;
+  /** Spark: "true" lets two rooms share a name (room-names.ts, OSphera/spark#28), for the e2e suite's one shared server. Leave it unset otherwise. */
+  SPARK_ALLOW_DUPLICATE_ROOM_NAMES?: string;
   /** What the Set up Ember form suggests for the administrator's name in place of "Jane Smith". */
   EMBER_SETUP_NAME_PLACEHOLDER?: string;
   /** What the Set up Ember form suggests for their email address in place of "jane.smith@example.com". */

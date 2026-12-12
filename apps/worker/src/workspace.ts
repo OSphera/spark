@@ -3380,7 +3380,7 @@ export class Workspace extends DurableObject<Env> {
       if (!(await this.mayCreateRoomsAs(user.id))) return "forbidden";
       if (await this.hasBlockedWord(room.name)) return "blocked words";
       // Spark: one room to a name (room-names.ts, OSphera/spark#28).
-      if (await roomNameTaken(this.db, room.name, null)) return "name taken";
+      if (await roomNameTaken(this.db, this.env, room.name, null)) return "name taken";
       const chosen = room.section === undefined ? null : await this.chosenSection(room.section, user.id);
       if (typeof chosen === "string") return chosen;
       const created: SharedRoom = { id: sortableId(), kind: room.kind, name: room.name, icon: room.icon || null };
@@ -5308,7 +5308,7 @@ export class Workspace extends DurableObject<Env> {
       // Its settings send the name it has with every change.
       if (changes.name && changes.name !== found.room.name && (await this.hasBlockedWord(changes.name))) return "blocked words";
       // Spark: one room to a name (room-names.ts, OSphera/spark#28). Its own name, in another case too, is its own.
-      if (changes.name && changes.name !== found.room.name && (await roomNameTaken(this.db, changes.name, roomId))) return "name taken";
+      if (changes.name && changes.name !== found.room.name && (await roomNameTaken(this.db, this.env, changes.name, roomId))) return "name taken";
       const chosen = changes.section === undefined ? null : await this.chosenSection(changes.section, user.id);
       if (typeof chosen === "string") return chosen;
       // Its settings send the section it's in with every change too, which moves it nowhere.

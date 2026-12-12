@@ -1,6 +1,6 @@
 import type { RoomId, UserId } from "@ember/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
-import { api, createRoom, freshDeploy, signIn, startDirect, workspaceSql, type Session } from "./support";
+import { api, createRoom, freshDeploy, signIn, startDirect, withWorkspaceEnv, workspaceSql, type Session } from "./support";
 
 // One room to a name (OSphera/spark#28): workspace-wide, closed rooms included, ASCII letters in either case alike.
 
@@ -76,18 +76,17 @@ describe("Room names", () => {
     expect(await workspaceSql("SELECT count(*) AS n FROM rooms WHERE kind = 'direct'")).toEqual([{ n: 2 }]);
   });
 
-  it("refuses a duplicate in the database too, but lets rooms already sharing a name change otherwise", async () => {
+  it("lets rooms share a name while SPARK_ALLOW_DUPLICATE_ROOM_NAMES is true, as the e2e suite's server does", async () => {
     const ada = await signIn("Ada");
-    const room = await createRoom("Design", { as: ada });
-    await expect(workspaceSql("INSERT INTO rooms (id, kind, name, created_at, updated_at) VALUES ('dup', 'open', 'DESIGN', 'now', 'now')")).rejects.toThrow(
-      /room name taken/,
-    );
-
-    // A workspace that had two rooms of one name before this: they keep it, and can still be changed.
-    await workspaceSql("DROP TRIGGER rooms_unique_name_on_insert");
-    await workspaceSql("INSERT INTO rooms (id, kind, name, created_at, updated_at) VALUES ('dup', 'open', 'Design', 'now', 'now')");
-    await workspaceSql("UPDATE rooms SET icon = 'x', updated_at = 'later' WHERE id = ?", room.id);
-    await expect(workspaceSql("UPDATE rooms SET name = 'Design' WHERE id = 'dup'")).resolves.toBeDefined();
-    expect((await rename(room.id, ada, "Design")).status).toBe(200);
+    const design = await createRoom("Design", { as: ada });
+    await withWorkspaceEnv({ SPARK_ALLOW_DUPLICATE_ROOM_NAMES: "true" }, async () => {
+      expect((await create(ada, { kind: "open", name: "Design" })).status).toBe(201);
+      const ops = await createRoom("Ops", { as: ada });
+      expect((await rename(ops.id, ada, "design")).status).toBe(200);
+    });
+    expect(await workspaceSql("SELECT count(*) AS n FROM rooms WHERE name = 'Design' COLLATE NOCASE")).toEqual([{ n: 3 }]);
+    // Rooms already sharing a name keep it, and can still be saved as they are.
+    expect((await rename(design.id, ada, "Design")).status).toBe(200);
+    expect((await create(ada, { kind: "open", name: "DESIGN" })).status).toBe(409);
   });
 });
