@@ -9,14 +9,14 @@ test.describe("Room co-owners", () => {
     const adaName = ada.session.user.name;
     await ada.page.getByRole("link", { name: "Settings for this room" }).click();
     await expect(ada.page.getByRole("textbox", { name: "Room name" })).toHaveCount(0);
-    await expect(ada.page.getByRole("heading", { level: 2, name: "Co-owners" })).toBeVisible();
+    await expect(ada.page.getByRole("heading", { level: 2, name: "Co-stewards" })).toBeVisible();
 
     // As the person who made this test's rooms.
     await signInAs(page, session);
     await page.goto(`/rooms/${rooms.general.id}`);
     await new Member(page, session).connected();
     await page.getByRole("link", { name: "Settings for this room" }).click();
-    const coOwner = page.getByRole("switch", { name: `Make ${adaName} a co-owner` });
+    const coOwner = page.getByRole("switch", { name: `Make ${adaName} a co-steward` });
     await expect(coOwner).not.toBeChecked();
     await coOwner.click();
     await expect(coOwner).toBeChecked();
