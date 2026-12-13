@@ -35,12 +35,12 @@ function draw({ tabs, windowButtons }: Tabs): void {
   list.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function tabOf({ id, label, initials, colour, unread, selected }: Tab): HTMLElement {
+function tabOf({ id, label, host, initials, colour, unread, selected }: Tab): HTMLElement {
   const tab = document.createElement("button");
   tab.type = "button";
   tab.role = "tab";
   tab.dataset.site = id;
-  tab.title = label;
+  tab.title = label.includes(host) ? label : `${label} (${host})`;
   tab.ariaSelected = String(selected);
   // The one showing is the one the Tab key reaches; the arrows reach the rest.
   tab.tabIndex = selected ? 0 : -1;

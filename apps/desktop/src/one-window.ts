@@ -53,6 +53,12 @@ export class OneWindow implements Windows {
   /** The id of the site whose tab is chosen. */
   #selected: string | null = null;
   #quitting = false;
+  /** The ids of the sites whose pages the app asked to close, as it quit, which open again should someone stay. */
+  readonly #asked = new Set<string>();
+  /** When each site's page last closed itself, to open it again, but not over and over. */
+  readonly #closedItself = new Map<string, number[]>();
+  /** The id of the site whose page fills the window, the strip out of sight, as a video in a huddle may ask to. */
+  #filling: string | null = null;
 
   constructor(sites: Sites, settings: AppSettings, actions: OneWindowActions) {
     this.#sites = sites;
@@ -62,6 +68,10 @@ export class OneWindow implements Windows {
     this.#guard.onChange(() => this.#changed());
     // A site's name changes as its administrators change it, and its tab with it.
     sites.onChange(() => this.#drawTabs());
+
+    // The menus follow the site whose tab is chosen again once another of the app's windows, such as Add
+    // Site, has closed, whether or not the one window is told it's in front.
+    app.on("browser-window-created", (_event, window) => window.once("closed", () => this.#changed()));
 
     // What the strip's own page tells the app, and nothing from any other page.
     ipcMain.on(READY, (event) => {
@@ -79,6 +89,7 @@ export class OneWindow implements Windows {
   show(site: Site, path?: string): void {
     const window = this.#frame();
     const open = this.#views.get(site.id);
+    if (open === undefined) this.#closedItself.delete(site.id);
     const view = open ?? this.#open(site, path);
     if (open !== undefined && path !== undefined) openPage(open.webContents, site.address, path);
     this.#select(site.id);
@@ -105,7 +116,8 @@ export class OneWindow implements Windows {
     // Another site's tab shows in its place, or the window goes out of sight with its last site.
     const next = this.#sites.list().find((site) => this.#views.has(site.id));
     if (this.#selected === id) this.#select(next?.id ?? null);
-    if (next === undefined) this.#window?.hide();
+    // With its last site gone the window goes too, as a site's own does, to open again with the next added.
+    if (next === undefined) this.#window?.destroy();
     this.#changed();
     // Or once it's had long enough to, so a page that won't go can't keep its site's session from being forgotten.
     await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 2_000))]);
@@ -154,7 +166,10 @@ export class OneWindow implements Windows {
     if (this.#quitting) return;
     this.#quitting = true;
     const showing = this.#window !== null && isShowing(this.#window);
-    for (const site of this.#sites.list()) this.#sites.update(site.id, { open: showing && site.id === this.#selected });
+    for (const site of this.#sites.list()) {
+      const open = showing && site.id === this.#selected;
+      if ((site.open ?? false) !== open) this.#sites.update(site.id, { open });
+    }
     this.#keepBounds();
   }
 
@@ -201,15 +216,21 @@ export class OneWindow implements Windows {
       // changes it hasn't saved, and the window closes once they've all gone.
       if (this.#views.size === 0) return;
       event.preventDefault();
-      for (const view of this.#views.values()) view.webContents.close({ waitForBeforeUnload: true });
+      for (const [id, view] of this.#views) {
+        this.#asked.add(id);
+        view.webContents.close({ waitForBeforeUnload: true });
+      }
     });
     window.on("hide", () => this.#changed());
     window.on("show", () => this.#changed());
     // Windows ends its session without the app quitting first.
     window.on("session-end", () => this.quitting());
     window.on("closed", () => {
+      // A window doesn't close its pages with it: the strip's goes here, the sites' as they're asked to.
+      if (this.#strip !== null && !this.#strip.webContents.isDestroyed()) this.#strip.webContents.close();
       this.#window = null;
       this.#strip = null;
+      this.#filling = null;
       this.#changed();
     });
     return window;
@@ -221,6 +242,9 @@ export class OneWindow implements Windows {
     strip.setBackgroundColor(backgroundColour());
     strip.webContents.on("will-navigate", (event) => event.preventDefault());
     strip.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    strip.webContents.on("render-process-gone", (_event, { reason }) => {
+      if (reason !== "clean-exit") strip.webContents.reload();
+    });
     window.contentView.addChildView(strip);
     void strip.webContents.loadURL(STRIP);
     return strip;
@@ -233,8 +257,16 @@ export class OneWindow implements Windows {
     const contents = view.webContents;
     view.setBackgroundColor(backgroundColour());
     view.setVisible(false);
+    // Before the app asks whether to leave a page with changes it hasn't saved, that page's tab is chosen,
+    // so the question is asked over the page it's about. Heard first, ahead of the guard that asks.
+    contents.on("will-prevent-unload", () => {
+      if (this.#selected !== site.id && this.#views.get(site.id) === view) this.#select(site.id);
+    });
     this.#guard.guard(contents, site.id, () => this.#stay());
     contents.on("page-title-updated", () => this.#title());
+    // A video that asks for the whole screen gets the whole window, the strip out of sight until it's done.
+    contents.on("enter-html-full-screen", () => this.#fill(site.id));
+    contents.on("leave-html-full-screen", () => this.#fill(null));
     // A page that's left says how many are unread again once it's back.
     contents.on("did-navigate", () => this.count(contents, site.id, 0));
     contents.once("destroyed", () => this.#gone(site.id, view));
@@ -250,6 +282,7 @@ export class OneWindow implements Windows {
 
   /** Shows the page of the site with `id` and puts every other out of sight, or all of them for null. */
   #select(id: string | null): void {
+    if (this.#filling !== null && this.#filling !== id) this.#fill(null);
     this.#selected = id;
     for (const [site, view] of this.#views) view.setVisible(site === id);
     this.#title();
@@ -273,22 +306,50 @@ export class OneWindow implements Windows {
       this.#strip = null;
       return app.quit();
     }
-    const stayed = this.#sites.find(id);
-    if (stayed === undefined) return;
-    this.#open(stayed);
+    const site = this.#sites.find(id);
+    if (site === undefined) return;
+    // A quit someone stayed for closed it, so it opens again; or its page closed itself, as a window's may,
+    // and opens again too, to go on notifying, unless it keeps closing, when it's left until it's next shown.
+    if (!this.#asked.delete(id) && this.#closesOver(id)) {
+      if (this.#selected === id) this.#select(this.#sites.list().find((other) => this.#views.has(other.id))?.id ?? null);
+      this.#drawTabs();
+      return this.#changed();
+    }
+    this.#open(site);
     if (this.#selected === id) this.#select(id);
+  }
+
+  /** Notes that the page of the site with `id` closed itself, and whether it has too often of late to open again. */
+  #closesOver(id: string): boolean {
+    const now = Date.now();
+    const lately = [...(this.#closedItself.get(id) ?? []), now].filter((at) => now - at < SELF_CLOSING.within);
+    this.#closedItself.set(id, lately);
+    return lately.length > SELF_CLOSING.most;
+  }
+
+  /** Gives the page of the site with `id` the whole window, the strip out of sight, or lays the window out as it was for null. */
+  #fill(id: string | null): void {
+    this.#filling = id;
+    this.#strip?.setVisible(id === null);
+    this.#layOut();
   }
 
   /** Keeps the app running as someone stays on a page with changes it hasn't saved, should it be quitting. */
   #stay(): void {
     this.#quitting = false;
-    for (const site of this.#sites.list()) if (!this.#views.has(site.id)) this.#open(site);
+    // Those the quit closed already open again; the rest will as they close, being asked to still.
+    for (const site of this.#sites.list()) {
+      if (this.#views.has(site.id)) continue;
+      this.#asked.delete(site.id);
+      this.#open(site);
+    }
     if (this.#selected !== null) this.#select(this.#selected);
   }
 
   #forget(id: string): void {
     this.#views.delete(id);
     this.#unread.delete(id);
+    if (this.#filling === id) this.#fill(null);
   }
 
   /** Asks the site with `id` its name again, which its administrators can change, for its tab and the Sites menu. */
@@ -302,7 +363,10 @@ export class OneWindow implements Windows {
     if (this.#window === null) return;
     const [width = 0, height = 0] = this.#window.getContentSize();
     this.#strip?.setBounds({ x: 0, y: 0, width, height: STRIP_HEIGHT });
-    for (const view of this.#views.values()) view.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: Math.max(0, height - STRIP_HEIGHT) });
+    for (const [id, view] of this.#views) {
+      const top = id === this.#filling ? 0 : STRIP_HEIGHT;
+      view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
+    }
   }
 
   /** Titles the window by the page showing and its site, as a site's own window is. */
@@ -322,7 +386,8 @@ export class OneWindow implements Windows {
         .filter((site) => this.#views.has(site.id))
         .map((site) => ({
           id: site.id,
-          label: labelOf(site, sites),
+          label: shortened(labelOf(site, sites)) || new URL(site.address).host,
+          host: new URL(site.address).host,
           initials: initialsOf(site.name),
           colour: tileColourOf(site.id),
           unread: this.#unread.get(site.id) ?? 0,
@@ -361,6 +426,15 @@ export class OneWindow implements Windows {
     for (const listener of this.#listeners) listener();
   }
 }
+
+/** How often a site's page may close itself and be opened again: this many times within this long. */
+const SELF_CLOSING = { most: 3, within: 60_000 };
+
+/** The most of a site's name a tab is given, which shows less. */
+const LONGEST_LABEL = 80;
+
+/** `label` without the space around it, cut to what a tab is given. */
+const shortened = (label: string) => [...label.trim()].slice(0, LONGEST_LABEL).join("");
 
 const backgroundColour = () => (nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff");
 

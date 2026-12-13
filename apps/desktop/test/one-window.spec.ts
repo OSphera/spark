@@ -130,9 +130,59 @@ test("gives a site's page what its own window would, and the strip's page only i
 
   expect(await atFernwood.evaluate(() => [typeof (window as { emberDesktop?: unknown }).emberDesktop, typeof (window as { sparkTabs?: unknown }).sparkTabs])).toEqual(["object", "undefined"]);
   expect(await strip.evaluate(() => [typeof (window as { emberDesktop?: unknown }).emberDesktop, typeof (window as { sparkTabs?: unknown }).sparkTabs])).toEqual(["undefined", "object"]);
-  // Neither has Node.
-  expect(await atFernwood.evaluate(() => typeof (globalThis as { require?: unknown }).require)).toBe("undefined");
-  expect(await strip.evaluate(() => typeof (globalThis as { require?: unknown }).require)).toBe("undefined");
+  // Every page in the window is sandboxed, apart from the app's code and without Node, each site's in a
+  // session of its own and the strip's in another, which keeps nothing.
+  const pages = await app.electron.evaluate(({ BaseWindow, BrowserWindow }) =>
+    (BaseWindow.getAllWindows().find((window) => !(window instanceof BrowserWindow))?.contentView.children ?? []).map((view) => {
+      const { webContents } = view as Electron.WebContentsView;
+      // Electron's types leave out what the page was last given, which it answers all the same.
+      const { sandbox, contextIsolation, nodeIntegration } = (webContents as unknown as { getLastWebPreferences(): Electron.WebPreferences | null }).getLastWebPreferences() ?? {};
+      return { strip: webContents.getURL().startsWith("ember-app:"), sandbox, contextIsolation, nodeIntegration, kept: webContents.session.isPersistent(), path: webContents.session.storagePath };
+    }),
+  );
+  expect(pages.map(({ sandbox, contextIsolation, nodeIntegration }) => ({ sandbox, contextIsolation, nodeIntegration }))).toEqual(Array(3).fill({ sandbox: true, contextIsolation: true, nodeIntegration: false }));
+  expect(pages.map(({ strip, kept }) => [strip, kept])).toEqual([
+    [true, false],
+    [false, true],
+    [false, true],
+  ]);
+  expect(new Set(pages.map(({ path }) => path)).size).toBe(3);
+});
+
+test("opens a window of the site's for a page its page opens, and counts only its own page's unread on its tab", async ({ app }) => {
+  const { fernwood, atFernwood } = await addBoth(app);
+  const [opened] = await Promise.all([app.electron.waitForEvent("window"), atFernwood.evaluate(() => void window.open("/rooms/3"))]);
+  await opened.waitForLoadState("domcontentloaded");
+  expect(opened.url()).toBe(`${fernwood.origin}/rooms/3`);
+  expect(await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+
+  await setBadge(opened, 5);
+  await setBadge(atFernwood, 2);
+  await expect.poll(() => tabs(app)).toMatchObject([{ name: "Fernwood", unread: "2" }, { name: "Birchwood", unread: null }]);
+  // Elsewhere, from the window its page opened, is outside the app too.
+  await opened.getByRole("link", { name: "Elsewhere" }).click({ noWaitAfter: true });
+  await expect.poll(() => app.openedOutside()).toEqual(["https://example.com/elsewhere"]);
+});
+
+test("opens a site's page again as it closes itself, to go on notifying, but not over and over", async ({ app }) => {
+  const { fernwood, atFernwood } = await addBoth(app);
+  const pagesOf = () => app.electron.windows().filter((page) => page.url().startsWith(fernwood.origin) && !page.isClosed());
+
+  await Promise.all([atFernwood.waitForEvent("close"), atFernwood.evaluate(() => window.close())]);
+  await expect.poll(() => pagesOf().length).toBe(1);
+  await expect.poll(() => tabs(app)).toMatchObject([{ name: "Fernwood" }, { name: "Birchwood", selected: true }]);
+
+  // A site whose page closes itself each time it opens is left closed, its tab gone, until it's next shown.
+  for (let closes = 0; closes < 3; closes++) {
+    await expect.poll(() => pagesOf().length).toBe(1);
+    const page = pagesOf()[0]!;
+    await page.waitForLoadState("domcontentloaded");
+    await Promise.all([page.waitForEvent("close"), page.evaluate(() => window.close())]);
+  }
+  await expect.poll(() => tabs(app)).toMatchObject([{ name: "Birchwood", selected: true }]);
+  expect(pagesOf()).toHaveLength(0);
+  await app.clickMenu("Sites", "Fernwood");
+  await expect.poll(() => tabs(app)).toMatchObject([{ name: "Fernwood", selected: true }, { name: "Birchwood", selected: false }]);
 });
 
 test("counts a site's unread on its tab, and shows the notifications of a site out of sight, whose tab one clicked chooses", async ({ app }) => {
@@ -176,6 +226,9 @@ test("asks before the app quits with changes a page hasn't saved, staying with e
   await atFernwood.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
   // A page asks only once someone has done something on it.
   await atFernwood.getByRole("heading").click();
+  // Birchwood's tab is the one showing as the app quits, and Fernwood's is chosen for the question to be asked over its page.
+  await (await stripOf(app)).getByRole("tab", { name: "Birchwood" }).click();
+  await expect.poll(() => inSight(app, fernwood, birchwood)).toEqual([false, true]);
 
   await app.answer("Stay");
   await app.electron.evaluate(({ app }) => app.quit());
@@ -221,6 +274,26 @@ test("opens again where it was, on the tab that was chosen, and forgets a site t
   expect(app.sites().map(({ address }) => address)).toEqual([birchwood.origin]);
   expect(await inSight(app, birchwood)).toEqual([true]);
   expect(app.electron.windows().some((page) => page.url().startsWith(fernwood.origin) && !page.isClosed())).toBe(false);
+});
+
+test("forgets a removed site's sign-in, and closes the window with its last site, asking for another", async ({ app }) => {
+  const fernwood = await fakeEmber("Fernwood");
+  const page = await add(app, await app.electron.firstWindow(), fernwood);
+  await page.goto(`${fernwood.origin}/sign-in`);
+  await expect(page.getByRole("heading")).toHaveText("Signed in at Fernwood");
+
+  await app.answer("Remove");
+  // The menus follow the window in front, which the one window is once Add Site has closed.
+  await app.electron.evaluate(({ BaseWindow, BrowserWindow }) => BaseWindow.getAllWindows().find((window) => !(window instanceof BrowserWindow))!.focus());
+  await expect.poll(() => app.electron.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.find((item) => item.label === "Sites")?.submenu?.items.at(-1)?.label)).toBe("Remove Fernwood…");
+  await app.clickMenu("Sites", "Remove Fernwood…");
+  const addSite = await pageAt(app, "ember-app://pages/add-site.html");
+  await expect.poll(async () => (await oneWindow(app)).count).toBe(0);
+  expect(app.sites()).toEqual([]);
+
+  const again = await add(app, addSite, fernwood);
+  await expect(again.getByRole("heading")).toHaveText("Signed out at Fernwood");
+  expect(await oneWindow(app)).toMatchObject({ count: 1, showing: true });
 });
 
 test("offers the choice of one window or a window for each site, kept for the next start", async ({ app }) => {

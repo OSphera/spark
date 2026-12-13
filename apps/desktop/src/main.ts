@@ -125,12 +125,18 @@ function start(): void {
   /** Spark: keeps the choice of one window or a window each, and starts the app again to show its sites that way. */
   function setOneWindow(one: boolean): void {
     settings.update({ windows: one ? "one" : "each" });
-    app.relaunch();
+    showMenu();
+    changingWindows = true;
     app.quit();
   }
 
+  /** Whether the app is quitting to start again with its sites shown the other way, which it does only once the quit is sure. */
+  let changingWindows = false;
+  // A page with changes it hasn't saved may keep the app running, so the choice then waits for its next start.
+  app.on("web-contents-created", (_event, contents) => contents.on("will-prevent-unload", () => (changingWindows = false)));
+
   const showMenu = () => {
-    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site), oneWindow, setOneWindow, page: oneWindow ? () => windows.page() : undefined };
+    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site), oneWindow: (settings.get().windows ?? (oneWindow ? "one" : "each")) === "one", setOneWindow, page: oneWindow ? () => windows.page() : undefined };
     Menu.setApplicationMenu(applicationMenu(sites.list(), windows.shown(), actions));
   };
   sites.onChange(showMenu);
@@ -152,7 +158,11 @@ function start(): void {
   app.on("will-quit", (event) => {
     // A site just removed is forgotten before the app quits, rather than left half forgotten.
     const forgetting = stillForgetting();
-    if (forgetting === null) return;
+    if (forgetting === null) {
+      // Spark: started again as it quits, to show its sites the other way, as View's choice asked.
+      if (changingWindows) app.relaunch();
+      return;
+    }
     event.preventDefault();
     void forgetting.then(() => app.quit());
   });

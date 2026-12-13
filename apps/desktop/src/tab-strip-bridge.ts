@@ -18,6 +18,8 @@ export interface Tab {
   id: string;
   /** The site's name, with its address where another site has the same name. */
   label: string;
+  /** The site's host, which its tab's tooltip always says, whatever the site calls itself. */
+  host: string;
   /** The letters on its tile, from its name. */
   initials: string;
   /** Which of the tiles' colours its tile has. */
