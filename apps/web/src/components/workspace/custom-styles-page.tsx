@@ -9,6 +9,7 @@ import { useTitle } from "@/hooks/use-title";
 import { ApiError, changeCustomStyles, fetchCustomStyles, isSignedOut } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { NavigationIconSettings } from "./navigation-icon-settings";
+import { ServicesSettings } from "./services-settings";
 import { Panel, SettingsPage, TITLE } from "./settings-page";
 
 interface Props {
@@ -76,6 +77,8 @@ export function CustomStylesPage({ askForAccount, onFailed }: Props) {
   return (
     <SettingsPage back={WORKSPACE_SETTINGS_PATH}>
       <NavigationIconSettings askForAccount={askForAccount} onFailed={onFailed} loading={customStyles === null} />
+      {/* Spark: the rail's Services, a section of its own (services-settings.tsx), once the CSS says this is an administrator. */}
+      {customStyles !== null && <ServicesSettings onFailed={onFailed} />}
       {/* `.panel--wide`: 900px. Named for its heading, as the navigation icons' is, so each Save changes is told apart. */}
       <Panel aria-labelledby="custom-styles-heading" aria-busy={customStyles === null} className="relative w-[900px] text-center">
         <form onSubmit={save} onKeyDown={saveOnCtrlEnter} className="flex flex-col gap-x-[1ch] gap-y-4">
