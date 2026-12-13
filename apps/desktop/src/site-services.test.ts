@@ -36,6 +36,7 @@ describe("servicesOf", () => {
       "https://ada:secret@calendar.example.org/",
       "https://ada@calendar.example.org/",
       `${SITE}/rooms/1`,
+      `https://calendar.example.org/${"a".repeat(500)}`,
       "",
       null,
       undefined,
@@ -70,9 +71,11 @@ describe("serviceAt", () => {
     expect(serviceAt(services, "https://commons.example.org/")?.label).toBe("Calendar");
   });
 
-  it("finds none for a page elsewhere, or for no address", () => {
+  it("finds none for a page elsewhere, blob/credentialed URLs, or for no address", () => {
     expect(serviceAt(services, "https://commons.example.org.evil.example/calendar")).toBeUndefined();
     expect(serviceAt(services, "http://commons.example.org/calendar")).toBeUndefined();
+    expect(serviceAt(services, "blob:https://commons.example.org/1234-5678")).toBeUndefined();
+    expect(serviceAt(services, "https://ada:secret@commons.example.org/calendar")).toBeUndefined();
     expect(serviceAt(services, "https://example.org/")).toBeUndefined();
     expect(serviceAt(services, "not an address")).toBeUndefined();
     expect(serviceAt([], "https://commons.example.org/")).toBeUndefined();

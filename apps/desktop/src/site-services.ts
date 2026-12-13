@@ -15,8 +15,8 @@ export interface SiteService {
   href: string | null;
 }
 
-/** The most services the app takes from a site, as many as a Spark site lists, and the longest name of one. */
-const MOST = { services: 12, label: 40 };
+/** The most services the app takes from a site, as many as a Spark site lists, and the longest name and address of one. */
+const MOST = { services: 12, label: 40, address: 500, host: 253 };
 
 /** Characters a name can't have: control characters, those that format text without showing, and two letters that show as blanks. */
 const UNSEEN = /[\p{Cc}\p{Cf}\u3164\u2800]/u;
@@ -39,16 +39,17 @@ export function servicesOf(sidebar: unknown, site: string): SiteService[] {
     const { label, href, status } = service as Record<string, unknown>;
     if (typeof label !== "string" || label.trim() === "" || label.length > MOST.label || UNSEEN.test(label)) return [];
     if (status === "soon") return [{ label: label.trim(), href: null }];
-    const address = typeof href === "string" ? URL.parse(href) : null;
-    if (status !== "ready" || address === null || !isSecure(address) || address.username !== "" || address.password !== "" || address.origin === site) return [];
+    const address = typeof href === "string" && href.length <= MOST.address ? URL.parse(href) : null;
+    if (status !== "ready" || address === null || !isSecure(address) || address.hostname.length > MOST.host || address.username !== "" || address.password !== "" || address.origin === site) return [];
     return [{ label: label.trim(), href: address.href }];
   });
 }
 
-/** The service among `services` that `url` is a page of: the first ready one at the same origin. */
+/** The service among `services` that `url` is a page of: the first ready one at the same HTTP(S) origin with no credentials. */
 export function serviceAt(services: readonly SiteService[], url: string): (SiteService & { href: string }) | undefined {
-  const origin = URL.parse(url)?.origin;
-  return services.find((service): service is SiteService & { href: string } => service.href !== null && new URL(service.href).origin === origin);
+  const to = URL.parse(url);
+  if (to === null || (to.protocol !== "https:" && to.protocol !== "http:") || to.username !== "" || to.password !== "") return undefined;
+  return services.find((service): service is SiteService & { href: string } => service.href !== null && new URL(service.href).origin === to.origin);
 }
 
 /**

@@ -80,6 +80,8 @@ export class OneWindow implements Windows {
   readonly #servicePages = new Map<string, WebContentsView>();
   /** The ids of the sites whose service's page shows in place of their own, under the bar. */
   readonly #inService = new Set<string>();
+  /** In-flight first-visit consent prompts, keyed by `${siteId}\0${origin}`. */
+  readonly #askingConsent = new Set<string>();
   #bar: WebContentsView | null = null;
 
   constructor(sites: Sites, settings: AppSettings, actions: OneWindowActions) {
@@ -534,20 +536,29 @@ export class OneWindow implements Windows {
     if (site === undefined || to === null || this.#window === null) return;
     const trusted = this.#settings.get().services ?? {};
     if (!(trusted[id] ?? []).includes(to.origin)) {
-      const { response } = await dialog.showMessageBox(this.#window, {
-        type: "question",
-        message: `Open ${to.host} inside Spark?`,
-        detail: `${site.name} lists it as one of its services. Its pages will show in this window, under a bar that names ${to.host}. Sign in there only if you know it.`,
-        buttons: ["Open Here", "Open in Browser"],
-        defaultId: 0,
-        cancelId: 1,
-      });
+      const promptKey = `${id}\0${to.origin}`;
+      if (this.#askingConsent.has(promptKey)) return;
+      this.#askingConsent.add(promptKey);
+      let response: number;
+      try {
+        ({ response } = await dialog.showMessageBox(this.#window, {
+          type: "question",
+          message: `Open ${to.host} inside Spark?`,
+          detail: `${site.name} lists it as one of its services. Its pages will show in this window, under a bar that names ${to.host}. Sign in there only if you know it.`,
+          buttons: ["Open Here", "Open in Browser"],
+          defaultId: 0,
+          cancelId: 1,
+        }));
+      } finally {
+        this.#askingConsent.delete(promptKey);
+      }
       if (response !== 0) return void shell.openExternal(to.href);
       const now = this.#settings.get().services ?? {};
       this.#settings.update({ services: { ...now, [id]: [...new Set([...(now[id] ?? []), to.origin])] } });
     }
-    // The site may have gone, or stopped listing it, while the person was asked.
-    if (this.#views.has(id) && serviceAt(this.#services.get(id) ?? [], url) !== undefined) this.#showService(id, to.href);
+    // The site, window, or active tab may have changed while the person was asked.
+    const showing = this.#window !== null && !this.#window.isDestroyed() && this.#window.isVisible() && !this.#window.isMinimized();
+    if (showing && id === this.#selected && this.#views.has(id) && serviceAt(this.#services.get(id) ?? [], url) !== undefined) this.#showService(id, to.href);
   }
 
   /** Forgets which origins the person let the services of the site with `id` show at. */
@@ -588,7 +599,12 @@ export class OneWindow implements Windows {
     // After a first dialog of its own, such as an alert, a page is offered no more of them.
     const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, session: serviceSessionOf(id) } });
     const contents = view.webContents;
-    const isService = (url: string) => serviceAt(this.#services.get(id) ?? [], url) !== undefined;
+    const isListedService = (url: string) => serviceAt(this.#services.get(id) ?? [], url) !== undefined;
+    const isTrustedService = (url: string) => {
+      if (!isListedService(url)) return false;
+      const origin = URL.parse(url)?.origin;
+      return origin !== undefined && (this.#settings.get().services?.[id] ?? []).includes(origin);
+    };
     // What a service's page opens outside the app, no more than a few times in a while, so it can't fill the person's browser.
     let opened: number[] = [];
     const outside = (url: string) => {
@@ -596,24 +612,29 @@ export class OneWindow implements Windows {
       opened = opened.filter((at) => now - at < OPENED_OUTSIDE.within);
       if (to === null || !["https:", "http:", "mailto:"].includes(to.protocol) || opened.length >= OPENED_OUTSIDE.most) return;
       opened.push(now);
-      void shell.openExternal(url);
+      void shell.openExternal(to.href);
+    };
+    const handleUntrustedOrOutside = (url: string) => {
+      const showing = this.#window !== null && !this.#window.isDestroyed() && this.#window.isVisible() && !this.#window.isMinimized();
+      if (showing && id === this.#selected && this.#inService.has(id) && isListedService(url)) void this.#askToShowService(id, url);
+      else outside(url);
     };
     view.setBackgroundColor(backgroundColour());
     view.setVisible(false);
     contents.on("will-navigate", (event) => {
-      if (isService(event.url)) return;
+      if (isTrustedService(event.url)) return;
       event.preventDefault();
-      outside(event.url);
+      handleUntrustedOrOutside(event.url);
     });
     contents.on("will-redirect", (event) => {
-      if (!event.isMainFrame || isService(event.url)) return;
+      if (!event.isMainFrame || isTrustedService(event.url)) return;
       event.preventDefault();
-      outside(event.url);
+      handleUntrustedOrOutside(event.url);
     });
     contents.setWindowOpenHandler(({ url }) => {
-      // A service's page that opens another opens it in its place; the app keeps one page for a site's services.
-      if (isService(url)) void contents.loadURL(url);
-      else outside(url);
+      // A service's page that opens another opens it in its place once its origin is trusted.
+      if (isTrustedService(url)) void contents.loadURL(url);
+      else handleUntrustedOrOutside(url);
       return { action: "deny" };
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -625,6 +646,9 @@ export class OneWindow implements Windows {
     });
     contents.on("page-title-updated", () => this.#title());
     contents.on("did-navigate", () => this.#drawBar());
+    contents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) this.#drawBar();
+    });
     contents.once("destroyed", () => {
       if (this.#servicePages.get(id) !== view) return;
       this.#servicePages.delete(id);
