@@ -93,18 +93,22 @@ export class OneWindow implements Windows {
     if (!this.#views.has(site.id)) this.#open(site);
   }
 
-  close(id: string): void {
+  async close(id: string): Promise<void> {
     this.#guard.close(id);
     const view = this.#views.get(id);
     if (view === undefined) return;
     this.#forget(id);
     this.#window?.contentView.removeChildView(view);
+    // A view's page closes a moment after it's asked to, and the site's session is forgotten only once it has.
+    const gone = new Promise<void>((resolve) => view.webContents.once("destroyed", () => resolve()));
     view.webContents.close();
     // Another site's tab shows in its place, or the window goes out of sight with its last site.
     const next = this.#sites.list().find((site) => this.#views.has(site.id));
     if (this.#selected === id) this.#select(next?.id ?? null);
     if (next === undefined) this.#window?.hide();
     this.#changed();
+    // Or once it's had long enough to, so a page that won't go can't keep its site's session from being forgotten.
+    await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 2_000))]);
   }
 
   siteOfSender(event: IpcMainEvent): Site | undefined {

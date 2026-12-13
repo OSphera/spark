@@ -12,8 +12,8 @@ export interface Windows {
   show(site: Site, path?: string): void;
   /** Opens the site out of sight, unless it's open, for its pages to notify and count what's unread. */
   start(site: Site): void;
-  /** Closes what's open of the site with `id`, asking its pages nothing. */
-  close(id: string): void;
+  /** Closes what's open of the site with `id`, asking its pages nothing, and settles once its pages have gone. */
+  close(id: string): Promise<void>;
   /** The site whose own page sent `event`, or undefined for any other page. */
   siteOfSender(event: IpcMainEvent): Site | undefined;
   /** The site in front, which the Sites menu checks and removes. */
@@ -37,7 +37,8 @@ export function windowForEach(windows: SiteWindows): Windows {
   return {
     show: (site, path) => windows.show(site, path),
     start: (site) => windows.start(site),
-    close: (id) => windows.close(id),
+    // Its windows are destroyed at once.
+    close: async (id) => windows.close(id),
     siteOfSender: (event) => windows.siteOfSender(event),
     shown: () => windows.siteOf(BrowserWindow.getFocusedWindow()),
     lastShown: () => windows.lastShown(),

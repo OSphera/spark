@@ -88,7 +88,7 @@ function start(): void {
     // Site once there's none, rather than the app being left out of sight, or quitting.
     if (!windows.anyShowingBut(site.id)) showSite(sites.list()[0]);
     // Closed first, so that the site's pages can't keep anything in its session as it's forgotten.
-    windows.close(site.id);
+    await windows.close(site.id);
     await forgetSession(site.id);
   }
 
