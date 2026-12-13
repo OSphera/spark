@@ -140,7 +140,7 @@ export function ServicesSettings({ onFailed }: Props) {
         Link to your community’s other services, such as a calendar or a wiki. Members open them from Services in the left navigation, which shows once there’s
         one. {SERVICES_SEEN_BY_EVERYONE}
       </PageHeading>
-      <form onSubmit={save} className="flex flex-col gap-6">
+      <form onSubmit={save} noValidate className="flex flex-col gap-6">
         {rows.length > 0 && (
           <ol className="flex flex-col gap-4">
             {rows.map((row, index) => {

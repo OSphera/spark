@@ -143,7 +143,7 @@ export function ServicesMenu({ services, className }: Props) {
         sideOffset={8}
         onPointerEnter={stayOpen}
         onPointerLeave={hoverLeave}
-        className="w-[240px] rounded-[12px] bg-background p-2 shadow-[0_8px_24px_#0002]"
+        className="w-[min(240px,calc(100vw-var(--spacing-rail)-1rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[12px] bg-background p-2 shadow-[0_8px_24px_#0002]"
         // A menu the mouse opened leaves focus where it was; one opened otherwise focuses its first row.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
