@@ -33,6 +33,8 @@ const BAR_HEIGHT = 34;
 const SERVICES_KEPT_MS = 30_000;
 /** How long what a site said its services are is taken as it is, without asking again for a link that isn't to one. */
 const SERVICES_FRESH_MS = 3_000;
+/** How long a link waits for a site to say again what its services are before it opens in the person's browser as it would have. */
+const SERVICES_CHECK_MS = 2_500;
 /** How often a service's page may open something outside the app: this many times within this long. */
 const OPENED_OUTSIDE = { most: 5, within: 10_000 };
 /** How long it goes on a site's having none, as a site says of someone who hasn't signed in yet. */
@@ -518,6 +520,8 @@ export class OneWindow implements Windows {
     this.#servicesAsked.set(id, Date.now() + SERVICES_KEPT_MS);
     void fetchServices(sessionOf(id, () => this.#addressOf(id)), site.address).then((services) => {
       if (!this.#views.has(id)) return;
+      // A site that couldn't be asked keeps what it last said, and is asked again soon.
+      if (services === null) return void this.#servicesAsked.set(id, Date.now() + NO_SERVICES_KEPT_MS);
       this.#services.set(id, services);
       this.#servicesSaid.set(id, Date.now());
       if (services.length === 0) this.#servicesAsked.set(id, Date.now() + NO_SERVICES_KEPT_MS);
@@ -539,11 +543,11 @@ export class OneWindow implements Windows {
       void this.#askToShowService(id, url);
       return true;
     }
-    // A site that has services may have listed this one a moment ago, as its administrator just has who
+    // A site may have listed this one a moment ago, its first included, as its administrator just has who
     // tries it, so the site is asked again before the link is taken to be to somewhere else: unless it
     // said so only just now, or its page is leaving for what may be the site's own new address, which its window follows.
     const moving = leaving && mayBeMoving(this.#views.get(id)?.webContents.getURL() ?? "", url);
-    if (services.length === 0 || Date.now() - (this.#servicesSaid.get(id) ?? 0) < SERVICES_FRESH_MS || this.#servicesChecking.has(id) || moving) return false;
+    if (Date.now() - (this.#servicesSaid.get(id) ?? 0) < SERVICES_FRESH_MS || this.#servicesChecking.has(id) || moving) return false;
     void this.#checkService(id, url);
     return true;
   }
@@ -553,12 +557,17 @@ export class OneWindow implements Windows {
     const site = this.#sites.find(id);
     if (site === undefined) return;
     this.#servicesChecking.add(id);
-    const services = await fetchServices(sessionOf(id, () => this.#addressOf(id)), site.address);
+    // Not for long: a link elsewhere, which most are, opens in the person's browser once the site has answered.
+    const said = await fetchServices(sessionOf(id, () => this.#addressOf(id)), site.address, SERVICES_CHECK_MS);
     this.#servicesChecking.delete(id);
     if (!this.#views.has(id)) return;
-    this.#services.set(id, services);
-    this.#servicesSaid.set(id, Date.now());
-    this.#drawBar();
+    // A site that couldn't be asked keeps what it last said.
+    if (said !== null) {
+      this.#services.set(id, said);
+      this.#servicesSaid.set(id, Date.now());
+      this.#drawBar();
+    }
+    const services = said ?? this.#services.get(id) ?? [];
     const to = URL.parse(url);
     if (serviceAt(services, url) !== undefined && id === this.#selected && !this.#inService.has(id)) return this.#askToShowService(id, url);
     if (to !== null && ["https:", "http:", "mailto:"].includes(to.protocol)) await shell.openExternal(url);
