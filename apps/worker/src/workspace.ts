@@ -140,6 +140,8 @@ import { PersonalAgentStore, type StoredPersonalAgent } from "./bots/personal-ag
 import { RoomOwnerStore } from "./room-owners-store";
 import { roomNameTaken } from "./room-names";
 import type { RoomOwners } from "@ember/protocol/room-owners";
+import { hasServices, type CommunityServices } from "@ember/protocol/services";
+import { ServicesStore } from "./services-store";
 import { openDb, type Db } from "./db";
 import { alreadyAMemberEmail, emailDomainLinkEmail, invitationEmail, passwordResetCodeEmail, testEmail } from "./emails";
 import { guestSignIn, type Env } from "./env";
@@ -1016,6 +1018,7 @@ export class Workspace extends DurableObject<Env> {
   private readonly store: WorkspaceStore;
   private readonly agentStore: PersonalAgentStore;
   private readonly roomOwnerStore: RoomOwnerStore;
+  private readonly servicesStore: ServicesStore;
   private readonly outside: OutsideStore;
   private readonly reports: ReportStore;
   private readonly sessions = new SessionCache<StoredSession>(CACHED_SESSIONS);
@@ -1088,6 +1091,7 @@ export class Workspace extends DurableObject<Env> {
     this.outside = new OutsideStore(this.db);
     this.agentStore = new PersonalAgentStore(this.db);
     this.roomOwnerStore = new RoomOwnerStore(this.db);
+    this.servicesStore = new ServicesStore(this.db);
     this.reports = new ReportStore(this.db);
     // The outbox can hold revocations with no alarm set for them: the Workspace can stop after saving a
     // change but before setting the alarm, and an alarm that keeps failing is given up. So it looks
@@ -2883,10 +2887,13 @@ export class Workspace extends DurableObject<Env> {
   async sidebar(credentials: Credentials): Promise<Sidebar | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
+    // Spark: the rail's Services (services.ts), read alongside, on lines of their own.
+    const servicesListed = this.listedServices(credentials);
     const [{ rooms, favorites, sharedOrder, sections, huddles, blocks, huddleSounds, playGifs, invitationRoomId, openReports }, account] = await Promise.all([
       this.store.roomsFor(user.id),
       this.joinableAccount(),
     ]);
+    const services = await servicesListed;
     const invited = invitationRoomId !== null && rooms.some((room) => room.id === invitationRoomId);
     const invitation = account && invited ? { roomId: invitationRoomId, joinCode: account.joinCode } : null;
     return {
@@ -2900,6 +2907,7 @@ export class Workspace extends DurableObject<Env> {
       ...(!hearsAllHuddleSounds(huddleSounds) && { huddleSounds }),
       ...(!playGifs && { playGifs: false as const }),
       ...(openReports !== null && { openReports }),
+      ...(services !== null && { services }),
     };
   }
 
@@ -3853,6 +3861,45 @@ export class Workspace extends DurableObject<Env> {
       if (refused.length > 0) return refused;
       await this.roomOwnerStore.setOwners(roomId, ids, user.id, new Date().toISOString());
       return (await this.roomOwnerStore.owners(roomId, user.id)) ?? "not found";
+    });
+  }
+
+  // Community services (services.ts, services-store.ts): links to the community's other services, which
+  // the rail's Services button lists, and every signed-in member's sidebar carries.
+
+  /**
+   * The community's services as the rail lists them for whoever `credentials` signs in, or null while
+   * there are none to list, or for a guest: with signing in by just a name allowed, anyone can be one, so
+   * a list guests were given would be anyone's to read. A service that's coming soon goes without its
+   * address, which the menu doesn't link to, until it's ready.
+   */
+  private async listedServices(credentials: Credentials): Promise<CommunityServices | null> {
+    const [session, kept] = await Promise.all([this.session(credentials), this.servicesStore.services()]);
+    if (!session || session.guest || !hasServices(kept)) return null;
+    return { ...kept, services: kept.services.map((service) => (service.status === "soon" ? { ...service, href: null } : service)) };
+  }
+
+  /** The community's services, as Community settings edit them, invitation and all: "forbidden" unless `credentials` signs in an administrator, or null without a valid session. */
+  async communityServices(credentials: Credentials): Promise<CommunityServices | "forbidden" | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    if (!(await this.store.isAdministrator(user.id))) return "forbidden";
+    return this.servicesStore.services();
+  }
+
+  /**
+   * Keeps `services` as the community's, in place of those there were, as an administrator, and tells
+   * every workspace socket, whose sidebars load them again: "forbidden" for anyone else, or null without
+   * a valid session.
+   */
+  async setCommunityServices(credentials: Credentials, services: CommunityServices): Promise<CommunityServices | "forbidden" | null> {
+    const user = await this.authenticate(credentials);
+    if (!user) return null;
+    return this.oneAtATime(async () => {
+      if (!(await this.store.isAdministrator(user.id))) return "forbidden";
+      await this.servicesStore.setServices(services);
+      this.broadcast({ type: "services.changed" });
+      return this.servicesStore.services();
     });
   }
 

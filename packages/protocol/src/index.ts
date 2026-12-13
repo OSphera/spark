@@ -5,6 +5,7 @@
 import type { AgentProfile } from "./agents.ts";
 import type { YourApp } from "./apps.ts";
 import type { YourAgents } from "./personal-agents.ts";
+import type { CommunityServices } from "./services.ts";
 import type { AssistantSettings, YourAssistant } from "./assistant.ts";
 import { parseBlockedWords } from "./blocked-words.ts";
 import { isActionId, isActionValue, type Card } from "./cards.ts";
@@ -454,6 +455,11 @@ export interface Sidebar {
    * while GIFs play by themselves. `gifs.play` frames keep it current.
    */
   playGifs?: false;
+  /**
+   * Spark: the community's services, which the rail's Services button lists (services.ts), left out
+   * while there are none. `services.changed` frames say when to load them again.
+   */
+  services?: CommunityServices;
 }
 
 /**
@@ -1946,6 +1952,8 @@ export type WorkspaceServerFrame =
   | { type: "rooms.reordered" }
   /** An administrator changed the workspace's name, settings or custom CSS, which every page applies at once. Sent to everyone. */
   | { type: "account.updated"; account: Account }
+  /** Spark: an administrator changed the community's services (services.ts), so the sidebar loads again. Sent to everyone. */
+  | { type: "services.changed" }
   /**
    * Who's active, with a tab open that they've used in the last ten minutes, as Slack counts it, and who's
    * away otherwise: first everyone active, as the tab first says whether it's in use, and then whoever has

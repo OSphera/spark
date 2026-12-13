@@ -43,6 +43,8 @@ function serve({ account = styled, loaded = () => Response.json({ customStyles: 
     switch (request) {
       case "GET /api/account/custom_styles":
         return loaded();
+      case "GET /api/account/services": // Spark: the Services section (services-settings.tsx)
+        return Response.json({ services: [], invitation: null });
       case "PATCH /api/account/custom_styles":
         if (saved) return saved();
         kept = { ...kept, ...(JSON.parse(String(init?.body)) as CustomStyles) };

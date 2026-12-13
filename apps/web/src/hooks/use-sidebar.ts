@@ -302,6 +302,8 @@ export function useSidebar(
         case "invitation.dismissed":
           return change({ type: "invitation dismissed" });
         case "rooms.reordered":
+        // Spark: the sidebar carries the community's services (services.ts).
+        case "services.changed":
           return reloadRoomsSoon();
         case "account.updated":
           toldOf.account = true;
