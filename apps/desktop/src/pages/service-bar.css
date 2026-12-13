@@ -123,3 +123,8 @@ button:focus-visible {
   direction: rtl;
   text-align: left;
 }
+
+#host bdi {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
