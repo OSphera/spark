@@ -110,6 +110,7 @@ import type { BanProblem } from "./bans";
 import { BodyTooLarge, jsonBodyOf } from "./bodies";
 import { botPage, changeBot, createBot, deleteBot, listBots, resetBotKey, showBot } from "./bots/accounts";
 import { roomOwnersRoute } from "./room-owners";
+import { servicesRoute } from "./services";
 import { changeYourAgentPicture, createYourAgent, deleteYourAgent, listEveryonesAgents, listYourAgents, placeAgent, removeYourAgentPicture, rekeyYourAgent, renameYourAgent, setAgentLimit, turnOffAgent } from "./bots/personal-agents";
 import { botAction, exception, isBotPath, isKeylessBotRequest, withoutBotKeys } from "./bots/api";
 import { ADDRESS_HEADER, AUTHORIZED_AT_HEADER, BANNED_HEADER, HUDDLE_HEADER, ROOM_HEADER, SESSION_HEADER, USER_HEADER } from "./chat-room";
@@ -1319,6 +1320,8 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (botKey && request.method === "PUT") return () => resetBotKey(request, env, botKey[1]!);
   if (pathname === "/api/account/personal_agents" && request.method === "GET") return () => listEveryonesAgents(request, env);
   if (pathname === "/api/account/personal_agents" && request.method === "PATCH") return () => setAgentLimit(request, env);
+  const services = servicesRoute(request, env, pathname); // Spark: the community's services, which the rail lists
+  if (services) return services;
   // As with bots, personal agents' and rooms' ids never need percent-encoding, so an encoded segment names none.
   const everyonesAgent = pathname.match(/^\/api\/account\/personal_agents\/([^/]+)$/);
   if (everyonesAgent && request.method === "DELETE") return () => turnOffAgent(request, env, everyonesAgent[1]!);

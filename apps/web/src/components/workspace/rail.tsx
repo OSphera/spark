@@ -1,5 +1,6 @@
 import { useContext, type MouseEvent } from "react";
 import type { DirectoryUser, Me, NavigationSlot } from "@ember/protocol";
+import { hasServices, type CommunityServices } from "@ember/protocol/services";
 import { PageLink } from "@/components/page-link";
 import { useAccount } from "@/hooks/use-account";
 import { usePausedUntil } from "@/hooks/use-directory";
@@ -11,6 +12,7 @@ import { opensNewDirect } from "./new-direct-dialog";
 import { PauseMenu } from "./pause-menu";
 import { PausedMark } from "./paused-mark";
 import { OpenSearchContext, opensSearch } from "./search-box";
+import { SERVICES_POSITION, ServicesMenu } from "./services-menu";
 import { openReportsNamed } from "./settings-navigation";
 import { UserAvatar } from "./user-avatar";
 
@@ -90,6 +92,8 @@ interface Props {
   workspaceName: string;
   /** Spark: this deployment's version, as the API's X-Version says it, shown above the round buttons. */
   version?: string;
+  /** Spark: the community's services, which Services lists (services-menu.tsx), or none, when there's no such button. */
+  services?: CommunityServices;
   current: RailPage;
   activity: Activity;
   /** The release of Ember out since this one, such as "0.2", which Admin marks for an administrator, or null for none. */
@@ -116,11 +120,12 @@ interface Props {
  * Search where nothing else has it: on a phone in landscape, which has no top bar, and in the drawer
  * when it holds the rail alone. Your avatar has a half-moon while you've paused your notifications.
  */
-export function Rail({ me, workspaceName, version, current, activity, newRelease, openReports = 0, onNewDirect, searchInDrawer = false, askForPause, onFailed }: Props) {
+export function Rail({ me, workspaceName, version, services, current, activity, newRelease, openReports = 0, onNewDirect, searchInDrawer = false, askForPause, onFailed }: Props) {
   const { logo } = useAccount();
   const paused = usePausedUntil(me.id) !== null;
   const openSearch = useContext(OpenSearchContext);
   const marked = activity.on ? null : current;
+  const servicesMenu = hasServices(services) && <ServicesMenu services={services} className={RAIL_LINK} />;
   const notices = [newRelease !== null && `Spark ${newRelease} is available`, openReports > 0 && openReportsNamed(openReports)].filter((notice) => notice !== false);
   return (
     // Scrolls when a short screen (a phone in landscape) can't fit it all; widens by the notch's inset.
@@ -143,9 +148,11 @@ export function Rail({ me, workspaceName, version, current, activity, newRelease
         )}
       </PageLink>
       <RailLink slot="home" label="Home" href="/" current={marked === "home" || marked === "room"} />
+      {SERVICES_POSITION === "below-home" && servicesMenu}
       {/* Never marked, since its address opens New direct message over the last room visited. */}
       <RailLink slot="dms" label="DMs" href={NEW_DIRECT_PATH} current={false} onClick={opensNewDirect(onNewDirect)} />
       <ActivityButton {...activity} />
+      {SERVICES_POSITION === "below-activity" && servicesMenu}
       {/* Opens the search box in place, for everything, where nothing else does: on a phone in landscape,
           which has neither the top bar's search field nor the drawer's, and too little height for either,
           and in the drawer, at 900px and below, when it has no search field. */}

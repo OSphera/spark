@@ -34,7 +34,7 @@ might add later, and nothing of Ember's can rely on ours. Then "all of Ember's, 
 arrived" give the same database.
 
 Ours so far only add columns to Ember's tables: `messages.sent_via`, and `users.owner_id`,
-`users.bot_key_digest`, `users.bot_key_used_at` and `accounts.personal_agents`.
+`users.bot_key_digest`, `users.bot_key_used_at`, `accounts.personal_agents` and `accounts.services`.
 
 ## Adding one
 

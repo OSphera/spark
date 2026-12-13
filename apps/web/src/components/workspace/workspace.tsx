@@ -755,6 +755,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
       me={me}
       workspaceName={workspaceName}
       version={version}
+      services={list?.services}
       current={RAIL_PAGES[route.page]}
       activity={activity}
       newRelease={newRelease}

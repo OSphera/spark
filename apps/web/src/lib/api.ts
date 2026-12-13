@@ -133,6 +133,7 @@ import type { EveryonesAgents, PersonalAgentAnswer, PersonalAgentLimit } from "@
 import type { OutsideAiSettings, OutsideAnswer, OutsideAnswered, OutsideAsk, OutsideAsked, OutsideScope, YourOutsideAi } from "@ember/protocol/outside";
 import type { HandledReports, NewReport, Report, ReportHandling, ReportOutcome, Reports } from "@ember/protocol/reports";
 import type { RoomOwners, RoomOwnersChange } from "@ember/protocol/room-owners";
+import type { CommunityServices } from "@ember/protocol/services";
 import type { LogoVariants } from "@/lib/previews";
 
 // The session lives in an HttpOnly cookie, which the browser sends with every request and socket,
@@ -1248,4 +1249,14 @@ export async function fetchRoomOwners(roomId: RoomId): Promise<RoomOwners> {
 /** Makes `owners` a room's co-owners, and nobody else (OSphera/spark#26), answering its owners then. */
 export async function changeRoomOwners(roomId: RoomId, owners: UserId[]): Promise<RoomOwners> {
   return request<RoomOwners>(`/api/rooms/${encodeURIComponent(roomId)}/owners`, { method: "PUT", body: JSON.stringify({ owners } satisfies RoomOwnersChange) });
+}
+
+/** Spark: the community's services, invitation and all, as Custom styles edits them. Fails with a 403 ApiError for anyone but an administrator. */
+export async function fetchCommunityServices(): Promise<CommunityServices> {
+  return request<CommunityServices>("/api/account/services");
+}
+
+/** Spark: keeps `services` as the community's, in place of those there were, answering them as kept. */
+export async function changeCommunityServices(services: CommunityServices): Promise<CommunityServices> {
+  return request<CommunityServices>("/api/account/services", { method: "PUT", body: JSON.stringify(services) });
 }
