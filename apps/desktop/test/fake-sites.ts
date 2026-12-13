@@ -25,6 +25,10 @@ export interface FakeEmber extends FakeSite {
   customDomain: string | null;
   /** The origin its server sends its pages at any other on to, the same page there, as a server does for a site that's moved, or null. */
   redirectsTo: string | null;
+  /** Spark: the services its administrators list, which its `/api/sidebar` gives someone signed in and its pages link to, or null for none. */
+  services: { label: string; href: string | null; status: "ready" | "soon" }[] | null;
+  /** Spark: how many times its `/api/sidebar` has answered someone signed in. */
+  sidebarAnswers: number;
 }
 
 type Handler = (request: http.IncomingMessage, response: http.ServerResponse, url: URL) => void;
@@ -72,6 +76,10 @@ export async function fakeEmber(name: string): Promise<FakeEmber> {
           return response.end(JSON.stringify({ setup: "complete", version: "test", account: { name: site.name, customDomain: site.customDomain }, user: signedIn ? { name: "Ada" } : null }));
         case "/sign-in":
           return redirect(response, "/", "session=ada; Path=/; HttpOnly; Max-Age=86400");
+        case "/api/sidebar":
+          if (signedIn) site.sidebarAnswers++;
+          response.writeHead(signedIn ? 200 : 401, { "Content-Type": "application/json" });
+          return response.end(JSON.stringify(signedIn ? { rooms: [], ...(site.services && { services: { services: site.services, invitation: null } }) } : { error: "Not signed in" }));
         case "/files/report.txt":
           response.writeHead(200, { "Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="Q3 report.txt"' });
           return response.end("Sales are up.");
@@ -82,7 +90,8 @@ export async function fakeEmber(name: string): Promise<FakeEmber> {
             <h1>${signedIn ? "Signed in" : "Signed out"} at ${site.name}</h1>
             <a href="/rooms/2">Next room</a>
             <a href="https://example.com/elsewhere">Elsewhere</a>
-            <a href="/files/report.txt" download>Download the report</a>`,
+            <a href="/files/report.txt" download>Download the report</a>
+            ${(site.services ?? []).map(({ label, href }) => (href === null ? "" : `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a> <a href="${href}">${label}, in this tab</a>`)).join("")}`,
           );
       }
     }),
@@ -90,6 +99,8 @@ export async function fakeEmber(name: string): Promise<FakeEmber> {
       name,
       customDomain: null,
       redirectsTo: null,
+      services: null,
+      sidebarAnswers: 0,
     },
   );
   return site;
@@ -123,6 +134,22 @@ export async function fakeEndless(status: number): Promise<FakeEndless> {
     { answering: 0 },
   );
   return site;
+}
+
+/** Spark: one of a community's other services, named `name`, whose pages say whether this browser is signed in there, and link on, there and elsewhere. */
+export function fakeService(name: string): Promise<FakeSite> {
+  return serve((request, response, url) => {
+    if (url.pathname === "/sign-in") return redirect(response, "/", "service=ada; Path=/; HttpOnly; Max-Age=86400");
+    const signedIn = request.headers.cookie?.includes("service=") ?? false;
+    html(
+      response,
+      `<title>${name}</title>
+      <h1>${signedIn ? "Signed in" : "Signed out"} at ${name}${url.pathname === "/" ? "" : `, ${url.pathname}`}</h1>
+      <a href="/events/2">Next event</a>
+      <a href="https://example.com/elsewhere">Elsewhere</a>
+      <a href="/sign-in">Sign in</a>`,
+    );
+  });
 }
 
 /** A site that isn't Ember, whose pages can be framed, as a frame elsewhere in an Ember page would be. */

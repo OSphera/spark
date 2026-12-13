@@ -20,6 +20,10 @@ removes the one in front, which forgets its address and your sign-in there.
   tab counts what its site has unread, and **+** adds a site. **View > One Window for All Sites** chooses
   between that and a window for each site, starting the app again to change over. A new install starts
   with one window; if you had sites before there was the choice, they keep their windows until you choose.
+- Where a site lists its community's other services, such as a calendar or a wiki, a link to one opens
+  in the one window, in place of the site's own page, under a bar that goes back to the chat, lists the
+  services, names the host of the page showing, and opens it in your browser instead. A service keeps a
+  sign-in of its own, apart from the site's, and may use nothing a page must ask for.
 - Each site keeps its sign-in, storage and permissions apart from every other site's, as a browser
   profile would.
 - Closing a site's window puts it out of sight, still running, so its notifications keep coming until
@@ -86,7 +90,8 @@ or later let Electron's sandbox start with `sudo sysctl -w kernel.apparmor_restr
 The code is in `src/`: `main.ts` starts the app, `site-window.ts` opens each site's window and keeps it
 to the site (with `navigation.ts`), `one-window.ts` holds every site's page in one window instead, under
 the strip of tabs in `pages/tab-strip.*` (the two ways answer to `windows.ts`, and `app-settings.ts`
-keeps which was chosen), `site-session.ts` keeps each site's session and what it may use
+keeps which was chosen; `site-services.ts` asks a site what its services are, for the one window to open
+under the bar in `pages/service-bar.*`), `site-session.ts` keeps each site's session and what it may use
 (`permissions.ts`), `site-check.ts` checks an address is a Spark, and `pages/` holds the app's own
 pages, Add Site and the page a window shows when its site doesn't answer. A site's pages hand the app
 what Spark's workspace socket says a push would show, since no push service reaches Electron, and how
@@ -94,9 +99,9 @@ many conversations are unread, through `preload/site.cts` and `site-bridge.ts`, 
 `apps/web/src/lib/desktop-app.ts`; `site-notifications.ts` shows the notifications, `app-badge.ts`
 counts the unread on the app's icon (drawn by `badge-image.ts` on Windows), and `tray.ts` keeps the
 tray's icon. Electron's security checklist holds throughout: every window is sandboxed with context
-isolation and no Node, and only three kinds of page have a preload: Add Site's, which exposes one
-function, the tab strip's, which handles tab clicks and unread badges, and the sites' windows', whose
-bridge the app heeds only from the site's own pages.
+isolation and no Node, and only four kinds of page have a preload: Add Site's, which exposes one
+function, the tab strip's, which handles tab clicks and unread badges, the service bar's, which says
+what's chosen in it, and the sites' windows', whose bridge the app heeds only from the site's own pages.
 
 GitHub Actions' **Desktop** workflow, from Ember, would type-check, test and package the app on macOS,
 Windows and Linux whenever a pull request changes it, but it runs only in Ember's repository: Spark has

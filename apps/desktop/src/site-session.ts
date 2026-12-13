@@ -10,6 +10,9 @@ const sessions = new Map<string, Session>();
 
 const partitionOf = (id: string) => `persist:site-${id}`;
 
+/** Spark: where the one window keeps the sign-ins of the services of the site with `id` (one-window.ts), apart from the site's own. */
+export const servicesPartitionOf = (id: string) => `${partitionOf(id)}-services`;
+
 /** The session of the site with `id`, whose address `addressOf` gives as it is now. */
 export function sessionOf(id: string, addressOf: () => string): Session {
   let siteSession = sessions.get(id);
@@ -29,7 +32,8 @@ const forgetting = new Set<Promise<void>>();
 /** Forgets the site with `id`'s sign-in, storage and cache, which the app finishes before it quits (`stillForgetting`). */
 export async function forgetSession(id: string): Promise<void> {
   sessions.delete(id);
-  const forgotten = session.fromPartition(partitionOf(id)).clearData();
+  // Spark: and its services', which the one window keeps apart, however the site is shown as it's removed.
+  const forgotten = Promise.all([session.fromPartition(partitionOf(id)).clearData(), session.fromPartition(servicesPartitionOf(id)).clearData()]).then(() => {});
   forgetting.add(forgotten);
   try {
     await forgotten;
