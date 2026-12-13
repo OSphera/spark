@@ -799,6 +799,27 @@ describe("Bots read messages", () => {
     }
   });
 
+  it("also sends a thread reply to the room timeline when also_send=1 or true is set", async () => {
+    const { bot, general } = await withBot();
+    const parent = await posted(bot.key, general, "Question");
+    const post = async (query: string, body: string) => {
+      const response = await api(`/bot/rooms/${general}/messages${query}`, { method: "POST", body, headers: { Authorization: `Bearer ${bot.key}` } });
+      expect(response.status, await response.clone().text()).toBe(201);
+      return response.headers.get("Location")!.split("/@")[1]!;
+    };
+    const quiet = await post(`?thread=${parent}`, "Thread only");
+    const falseFlag = await post(`?thread=${parent}&also_send=false`, "Still thread only");
+    const oneFlag = await post(`?thread=${parent}&also_send=1`, "Also in room (1)");
+    const trueFlag = await post(`?thread=${parent}&also_send=true`, "Also in room (true)");
+    const standalone = await post("?also_send=1", "Top-level ignoring also_send");
+
+    const threadIds = ((await (await readAs(bot.key, general, `?thread=${parent}`)).json()) as ListedMessage[]).map(({ id }) => id);
+    expect(threadIds).toEqual([parent, quiet, falseFlag, oneFlag, trueFlag]);
+
+    const roomIds = ((await (await readAs(bot.key, general)).json()) as ListedMessage[]).map(({ id }) => id);
+    expect(roomIds).toEqual([parent, oneFlag, trueFlag, standalone]);
+  });
+
   it("answers [] for a room without messages, with a count of 0 and no Link", async () => {
     const { bot, general } = await withBot();
     const response = await readAs(bot.key, general);

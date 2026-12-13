@@ -13,7 +13,7 @@ curl -H 'Authorization: Bearer <bot key>' -F "attachment=@/path/to/file" https:/
 
 | Request | Does |
 | --- | --- |
-| `POST /bot/rooms/<room id>/messages` | Posts the body, or the file a form sends as `attachment`. With `?thread=<message id>` it posts in that message's thread. |
+| `POST /bot/rooms/<room id>/messages` | Posts the body, or the file a form sends as `attachment`. With `?thread=<message id>` it posts in that message's thread; add `&also_send=1` (or `true`) to also send the reply to the room. |
 | `GET /bot/rooms/<room id>/messages` | Reads a page of the room's messages as JSON, oldest first, with `?before`, `?after`, or `?thread=<message id>` to read a thread. |
 | `PUT` or `PATCH /bot/rooms/<room id>/messages/<message id>` | Replaces the text, or the file, of the bot's own message. |
 | `DELETE /bot/rooms/<room id>/messages/<message id>` | Deletes the bot's own message. |
@@ -70,8 +70,9 @@ A reply in a thread belongs to its thread's **parent**, the top-level message it
 
 - **Read a thread** with `GET /bot/rooms/<room id>/messages?thread=<parent id>`: the parent first, then
   its newest 40 replies, oldest first.
-- **Reply in it** with `POST /bot/rooms/<room id>/messages?thread=<parent id>`. A file posted as a form
-  takes the same parameter.
+- **Reply in it** with `POST /bot/rooms/<room id>/messages?thread=<parent id>`. Add `&also_send=1` (or `true`)
+  to also send the reply to the room's main timeline, matching the composer's "Also send to room" option.
+  A file posted as a form takes the same parameters; `also_send` without `?thread=` is ignored.
 - **`?thread=` must name the parent.** A reply has no thread of its own, so naming one answers 404, even
   when the reply was also sent to the room. The message JSON has no parent field, but a reply's `url`
   ends in `/threads/<parent id>/@<reply id>`, which names it.
