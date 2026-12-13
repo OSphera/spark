@@ -2,7 +2,6 @@ import { DELETED_PERSON_NAME, sameName, USERNAME_TAKEN, type Directory, type Me,
 import { NAME_TAKEN, agentsName } from "@ember/protocol/agents";
 import type { BotAnswer } from "@ember/protocol/bots";
 import {
-  AGENT_DIRECT_REFUSED,
   AGENT_NOT_WITH_OWNER,
   AGENT_PASSWORD_NEEDED,
   GUESTS_HAVE_NO_AGENTS,
@@ -573,9 +572,14 @@ describe("its rooms", () => {
     const member = await join(grace);
     await setLimit(administrator, 2);
     const { agent } = await made(member, "Scout", grace.password);
-    expect(await errorOf(await startDirect(administrator, [agent.id]), 403)).toBe(AGENT_DIRECT_REFUSED);
-    expect(await errorOf(await startDirect(administrator, [member.user.id, agent.id]), 403)).toBe(AGENT_DIRECT_REFUSED);
+    const refused = `Scout is ${member.user.name}'s agent, so only ${member.user.name} can start a direct message with Scout.`;
+    expect(await errorOf(await startDirect(administrator, [agent.id]), 403)).toBe(refused);
+    expect(await errorOf(await startDirect(administrator, [member.user.id, agent.id]), 403)).toBe(refused);
     expect((await startDirect(member, [agent.id])).status).toBe(201);
+
+    // With an agent of their own as well, what it names is the one that isn't.
+    const { agent: own } = await made(administrator, "Helper", ada.password);
+    expect(await errorOf(await startDirect(administrator, [own.id, member.user.id, agent.id]), 403)).toBe(refused);
   });
 
   it("are listed at GET /bot/rooms, for any bot", async () => {

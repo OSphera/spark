@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { PeopleContext, useNameOf } from "@/hooks/use-directory";
 import { useMounted } from "@/hooks/use-mounted";
 import { leave, navigate, roomPath, useRoute } from "@/hooks/use-route";
-import { isSignedOut, startDirect } from "@/lib/api";
+import { ApiError, isSignedOut, startDirect } from "@/lib/api";
 import { PEOPLE_PAGE, peopleMatching, soughtName } from "@/lib/directs";
 import type { RoomAnswer } from "@/lib/room-list";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,8 @@ import { UserAvatar } from "./user-avatar";
 export const BUTTON = "inline-flex cursor-pointer items-center justify-center gap-[0.5em] rounded-[9px] border bg-background px-[1.1em] py-[0.5em] font-medium text-foreground";
 /** The footer's buttons, 44px tall for fingers and at 500px wide and below. */
 const FOOTER_BUTTON = "min-h-[42px] px-4 py-2.5 touch:min-h-11 upto-500px:min-h-11";
+/** What the dialog says when a conversation can't start: the server's reason for refusing it, or that trying again may help. */
+const whyNotStarted = (error: unknown) => (error instanceof ApiError && error.status === 403 ? error.message : "Couldn’t start the conversation. Please try again.");
 /** Show more people, and Try again, here and wherever else people are listed to pick from. */
 export const MORE_BUTTON = "m-2 px-3 py-2 text-[13px] touch:min-h-11";
 
@@ -95,7 +97,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
   const [highlighted, setHighlighted] = useState<UserId | null>(null);
   const [loading, setLoading] = useState<"loading" | "failed" | null>("loading");
   const [starting, setStarting] = useState(false);
-  const [startFailed, setStartFailed] = useState(false);
+  const [startFailure, setStartFailure] = useState<string | null>(null);
   const route = useRoute();
   // How the dialog closed on starting a DM, which leaves focus for the DM's page to take: "shown" when the
   // page showed it already, and stays as it is.
@@ -121,7 +123,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
   useEffect(load, []);
 
   // Anything picked or typed takes the place of a failure to start.
-  const changed = () => setStartFailed(false);
+  const changed = () => setStartFailure(null);
 
   const close = () => {
     if (!starting) setOpen(false);
@@ -185,7 +187,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
   /** Starts the DM and goes there, settling with whether it did. */
   const startConversation = async () => {
     setStarting(true);
-    setStartFailed(false);
+    setStartFailure(null);
     const answered = askForRoom();
     try {
       const room = await startDirect(picked.map((person) => person.id));
@@ -201,7 +203,7 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
       if (isSignedOut(error)) onFailed(error);
       else if (mounted.current) {
         setStarting(false);
-        setStartFailed(true);
+        setStartFailure(whyNotStarted(error));
       }
       return false;
     }
@@ -216,8 +218,8 @@ export function NewDirectDialog({ opener, me, reloadPeople, askForRoom, onClose,
 
   const status = starting
     ? "Starting conversation…"
-    : startFailed
-      ? "Couldn’t start the conversation. Please try again."
+    : startFailure !== null
+      ? startFailure
       : unloaded
         ? loading === "failed"
           ? "Couldn’t load people. Please try again."

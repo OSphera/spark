@@ -80,8 +80,9 @@ export const GUESTS_HAVE_NO_AGENTS = "Guests can't have agents of their own";
 export const personalAgentsFull = (limit: number) => `You can have at most ${limit} agent${limit === 1 ? "" : "s"}. Delete one first.`;
 /** Why a personal agent can't go in a room: its person has to be in it, and it can't be a DM. */
 export const AGENT_NOT_WITH_OWNER = "An agent can only be in rooms its person is in.";
-/** Why a DM can't have someone's agent in it unless that person starts it. */
-export const AGENT_DIRECT_REFUSED = "Only its person can message someone's agent directly.";
+/** Why a DM can't have `agent` in it unless `owner`, whose agent it is, starts it. */
+export const agentDirectRefused = (agent: string, owner: string) =>
+  `${agent} is ${ownersAgent(owner)}, so only ${owner} can start a direct message with ${agent}.`;
 /** What administrators' personal agents pages tell anyone else. */
 export const PERSONAL_AGENTS_FORBIDDEN = "Only administrators can see everyone's agents";
 /** Why making an agent, or giving one a new key, is refused without your current password, while you have one. */
