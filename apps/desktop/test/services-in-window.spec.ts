@@ -134,6 +134,30 @@ test("opens a site's service in the window, in place of the site's page, under a
   await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`, "https://example.com/elsewhere", `${calendar.origin}/`]);
 });
 
+test("opens a service the site has only just listed, asking the site again before taking its link to be to somewhere else", async ({ app }) => {
+  const { fernwood, calendar, atFernwood } = await addWithServices(app);
+  const questions = await keepQuestions(app, "Open Here");
+  // Long enough after the site last said what its services are for it to have listed another since.
+  await atFernwood.waitForTimeout(3_200);
+  const wiki = await fakeService("Wiki");
+  fernwood.services = [
+    { label: "Calendar", href: `${calendar.origin}/`, status: "ready" },
+    { label: "Wiki", href: `${wiki.origin}/`, status: "ready" },
+  ];
+  await atFernwood.reload();
+
+  await atFernwood.getByRole("link", { name: "Wiki", exact: true }).click();
+  await expect((await pageAt(app, wiki.origin)).getByRole("heading")).toHaveText("Signed out at Wiki");
+  expect(await questions()).toEqual([`Open ${new URL(wiki.origin).host} inside Spark?`]);
+  expect(await app.openedOutside()).toEqual([]);
+
+  // A link that's to somewhere else still opens outside the app, once the site has been asked.
+  await (await pageAt(app, BAR)).getByRole("button", { name: "Back to Fernwood" }).click();
+  await atFernwood.waitForTimeout(3_200);
+  await atFernwood.getByRole("link", { name: "Elsewhere" }).click({ noWaitAfter: true });
+  await expect.poll(() => app.openedOutside()).toEqual(["https://example.com/elsewhere"]);
+});
+
 test("opens a service only for the site whose page is showing, and not for a window its page opened", async ({ app }) => {
   const { fernwood, calendar, atFernwood } = await addWithServices(app);
   await keepQuestions(app, "Open Here");

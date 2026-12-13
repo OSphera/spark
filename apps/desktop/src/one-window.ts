@@ -4,6 +4,7 @@ import type { AppSettings } from "./app-settings.ts";
 import { pageAddress, servePages } from "./app-pages.ts";
 import { contextMenuOf } from "./context-menu.ts";
 import { labelOf } from "./menu.ts";
+import { mayBeMoving } from "./navigation.ts";
 import { BACK, OPEN as OPEN_SERVICE, OUTSIDE, READY as BAR_READY, SERVICES, type Bar } from "./service-bar-bridge.ts";
 import { checkSite } from "./site-check.ts";
 import { fetchFollowing } from "./site-fetch.ts";
@@ -30,6 +31,8 @@ const BAR_PRELOAD = path.join(import.meta.dirname, "preload", "service-bar.cjs")
 const BAR_HEIGHT = 34;
 /** How long the app goes on what a site last said its services are before it asks again. */
 const SERVICES_KEPT_MS = 30_000;
+/** How long what a site said its services are is taken as it is, without asking again for a link that isn't to one. */
+const SERVICES_FRESH_MS = 3_000;
 /** How often a service's page may open something outside the app: this many times within this long. */
 const OPENED_OUTSIDE = { most: 5, within: 10_000 };
 /** How long it goes on a site's having none, as a site says of someone who hasn't signed in yet. */
@@ -76,6 +79,9 @@ export class OneWindow implements Windows {
   readonly #services = new Map<string, SiteService[]>();
   readonly #servicesAsked = new Map<string, number>();
   readonly #servicesAsking = new Set<string>();
+  /** When each site last said what its services are, and the sites being asked again for a link that wasn't among them. */
+  readonly #servicesSaid = new Map<string, number>();
+  readonly #servicesChecking = new Set<string>();
   /** The page of each site's service that's been opened, by the site's id: one for each site, which goes from one of its services to another. */
   readonly #servicePages = new Map<string, WebContentsView>();
   /** The ids of the sites whose service's page shows in place of their own, under the bar. */
@@ -317,7 +323,7 @@ export class OneWindow implements Windows {
       contents,
       site.id,
       () => this.#stay(),
-      (url) => this.#opensInside(site.id, url),
+      (url, leaving) => this.#opensInside(site.id, url, leaving),
     );
     // The site is asked what its services are as its page loads, signed in or just then signing in, and now and then after.
     contents.on("did-finish-load", () => this.#askServices(site.id));
@@ -410,6 +416,7 @@ export class OneWindow implements Windows {
     this.#unread.delete(id);
     this.#services.delete(id);
     this.#servicesAsked.delete(id);
+    this.#servicesSaid.delete(id);
     if (this.#filling === id) this.#fill(null);
   }
 
@@ -505,6 +512,7 @@ export class OneWindow implements Windows {
     void fetchServices(sessionOf(id, () => this.#addressOf(id)), site.address).then((services) => {
       if (!this.#views.has(id)) return;
       this.#services.set(id, services);
+      this.#servicesSaid.set(id, Date.now());
       if (services.length === 0) this.#servicesAsked.set(id, Date.now() + NO_SERVICES_KEPT_MS);
       this.#drawBar();
     });
@@ -516,11 +524,37 @@ export class OneWindow implements Windows {
    * whose own page is the one showing, in a window that's showing: a site out of sight can't put a page
    * in the way for when its tab is next chosen, nor one in sight swap its page while the window's away.
    */
-  #opensInside(id: string, url: string): boolean {
+  #opensInside(id: string, url: string, leaving: boolean): boolean {
     const showing = this.#window !== null && this.#window.isVisible() && !this.#window.isMinimized();
-    if (!showing || id !== this.#selected || this.#inService.has(id) || serviceAt(this.#services.get(id) ?? [], url) === undefined) return false;
-    void this.#askToShowService(id, url);
+    if (!showing || id !== this.#selected || this.#inService.has(id)) return false;
+    const services = this.#services.get(id) ?? [];
+    if (serviceAt(services, url) !== undefined) {
+      void this.#askToShowService(id, url);
+      return true;
+    }
+    // A site that has services may have listed this one a moment ago, as its administrator just has who
+    // tries it, so the site is asked again before the link is taken to be to somewhere else: unless it
+    // said so only just now, or its page is leaving for what may be the site's own new address, which its window follows.
+    const moving = leaving && mayBeMoving(this.#views.get(id)?.webContents.getURL() ?? "", url);
+    if (services.length === 0 || Date.now() - (this.#servicesSaid.get(id) ?? 0) < SERVICES_FRESH_MS || this.#servicesChecking.has(id) || moving) return false;
+    void this.#checkService(id, url);
     return true;
+  }
+
+  /** Asks the site with `id` what its services are again, then opens `url` in the window, if it's a page of one of them after all, or outside the app, as it would have. */
+  async #checkService(id: string, url: string): Promise<void> {
+    const site = this.#sites.find(id);
+    if (site === undefined) return;
+    this.#servicesChecking.add(id);
+    const services = await fetchServices(sessionOf(id, () => this.#addressOf(id)), site.address);
+    this.#servicesChecking.delete(id);
+    if (!this.#views.has(id)) return;
+    this.#services.set(id, services);
+    this.#servicesSaid.set(id, Date.now());
+    this.#drawBar();
+    const to = URL.parse(url);
+    if (serviceAt(services, url) !== undefined && id === this.#selected && !this.#inService.has(id)) return this.#askToShowService(id, url);
+    if (to !== null && ["https:", "http:", "mailto:"].includes(to.protocol)) await shell.openExternal(url);
   }
 
   /**

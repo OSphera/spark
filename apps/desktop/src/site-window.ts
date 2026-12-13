@@ -109,7 +109,7 @@ export class SiteWindows {
    * Spark: keeps `contents`, the page of the site with `id` in the one window (one-window.ts), to the site, as
    * a site's own window is kept, calling `stay` as someone stays on a page with changes it hasn't saved.
    */
-  guard(contents: WebContents, id: string, stay: () => void, inside: (url: string) => boolean = () => false): void {
+  guard(contents: WebContents, id: string, stay: () => void, inside: (url: string, leaving: boolean) => boolean = () => false): void {
     this.#keepToSite(contents, id, stay, inside);
   }
 
@@ -200,7 +200,7 @@ export class SiteWindows {
    * opening anything elsewhere outside the app, but for the site's move to another address, a custom domain
    * its pages move to or one its server redirects them to, which the window follows.
    */
-  #keepToSite(contents: WebContents, id: string, stay = () => this.#stay(), inside: (url: string) => boolean = () => false): void {
+  #keepToSite(contents: WebContents, id: string, stay = () => this.#stay(), inside: (url: string, leaving: boolean) => boolean = () => false): void {
     const address = () => this.#addressOf(id);
     // The address the window's page is loading from, as the last redirect left it.
     let loading = "";
@@ -227,7 +227,7 @@ export class SiteWindows {
       if (destination === "window") return;
       event.preventDefault();
       // Spark: but for what the one window opens in itself, as `inside` says it has: one of the site's services.
-      if (destination === "outside" && !inside(event.url)) leave(contents.getURL(), event.url);
+      if (destination === "outside" && !inside(event.url, true)) leave(contents.getURL(), event.url);
     });
     contents.on("will-redirect", (event) => {
       if (!event.isMainFrame) return;
@@ -243,7 +243,7 @@ export class SiteWindows {
       const destination = destinationOf(url, address());
       // Its window stays open as its opener's closes, as a browser's would, to ask before it leaves changes of its own.
       if (destination === "window") return { action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...SMALLEST, webPreferences: PAGES } };
-      if (destination === "outside" && !inside(url)) void shell.openExternal(url);
+      if (destination === "outside" && !inside(url, false)) void shell.openExternal(url);
       return { action: "deny" };
     });
     contents.on("did-create-window", (opened) => {
