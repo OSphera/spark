@@ -20,7 +20,7 @@ import { dashboard, NOTE } from "./model-picker";
 const sfuDashboard = (accountId: string | null) => dashboard(accountId, "realtime/sfu");
 
 /** What the line under the secret says while there's nothing else to say. */
-const SECRET_KEPT = "Ember keeps it encrypted.";
+const SECRET_KEPT = "Spark keeps it encrypted.";
 /** Or when Ember has an app's keys, which Change keys starts from. */
 const KEYS_KEPT = "Ember has an app's keys already. Give another app's to run huddles through it instead.";
 /** Or while the Worker asks Cloudflare about the keys. */

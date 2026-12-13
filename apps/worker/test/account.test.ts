@@ -76,14 +76,14 @@ describe("Community settings page", () => {
     const administrator = await setUp();
     const member = await joinAsGrace();
     const joinCode = await storedJoinCode();
-    expect(await (await settings(administrator)).json()).toEqual({ account: named("Ember"), joinCode, canAdminister: true, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
-    expect(await (await settings(member)).json()).toEqual({ account: named("Ember"), joinCode, canAdminister: false, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
+    expect(await (await settings(administrator)).json()).toEqual({ account: named("Spark"), joinCode, canAdminister: true, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
+    expect(await (await settings(member)).json()).toEqual({ account: named("Spark"), joinCode, canAdminister: false, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
   });
 
   it("gives someone who signed in with just a name no join code, which would let them stay once guests are turned away, unless they're an administrator", async () => {
     const administrator = await setUp();
     const guest = await signIn("Mallory");
-    expect(await (await settings(guest)).json()).toEqual({ account: named("Ember"), joinCode: null, canAdminister: false, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
+    expect(await (await settings(guest)).json()).toEqual({ account: named("Spark"), joinCode: null, canAdminister: false, turnstile: null, email: NEW_EMAIL, invitations: [], emailDomains: [], blockedWords: [], addresses: { deployed: null, others: [] }, assistant: null, huddles: null, outsideAi: false, cloudflareAccountId: null } satisfies WorkspaceSettings);
 
     // An administrator could make a new code anyway.
     const promoted = await api(`/api/account/users/${guest.user.id}`, { method: "PATCH", headers: as(administrator), body: JSON.stringify({ role: "administrator" }) });
@@ -145,11 +145,11 @@ describe("Rename the workspace", () => {
     const long = "2026-01-01T00:00:00.000Z";
     await workspaceSql("UPDATE accounts SET updated_at = ?", long);
 
-    for (const body of [{ name: "Ember" }, {}]) {
+    for (const body of [{ name: "Spark" }, {}]) {
       const response = await change(administrator, body);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ account: named("Ember") });
-      expect(await storedAccount()).toEqual({ name: "Ember", updated_at: long });
+      expect(await response.json()).toEqual({ account: named("Spark") });
+      expect(await storedAccount()).toEqual({ name: "Spark", updated_at: long });
     }
 
     await change(administrator, { name: "Ember Studio" });
@@ -162,7 +162,7 @@ describe("Rename the workspace", () => {
     const sockets = [await openWorkspaceSocket(administrator), await openWorkspaceSocket(grace)];
 
     // Neither a name saved unchanged nor a new join code changes what pages show.
-    await change(administrator, { name: "Ember" });
+    await change(administrator, { name: "Spark" });
     await regenerate(administrator);
     await change(administrator, { name: "Ember Studio" });
     for (const socket of sockets) expect(await socket.next()).toEqual({ type: "account.updated", account: named("Ember Studio") });
@@ -176,7 +176,7 @@ describe("Rename the workspace", () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: "Only administrators can change the workspace" });
     }
-    expect((await storedAccount()).name).toBe("Ember");
+    expect((await storedAccount()).name).toBe("Spark");
   });
 
   it("checks who's an administrator as they are when they rename it", async () => {
@@ -200,19 +200,19 @@ describe("Rename the workspace", () => {
     const response = await change(administrator, body);
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error });
-    expect((await storedAccount()).name).toBe("Ember");
+    expect((await storedAccount()).name).toBe("Spark");
   });
 
   it("asks who's signed in, and refuses a rename sent from another site", async () => {
     const administrator = await setUp();
     expect((await change(null, { name: "Anyone's" })).status).toBe(401);
     expect((await change(administrator, { name: "Phished" }, { "Sec-Fetch-Site": "cross-site" })).status).toBe(422);
-    expect((await storedAccount()).name).toBe("Ember");
+    expect((await storedAccount()).name).toBe("Spark");
   });
 
   it("reads the name again after a rename whose answer was lost", async () => {
     const administrator = await setUp();
-    expect((await bootstrap()).account.name).toBe("Ember");
+    expect((await bootstrap()).account.name).toBe("Spark");
     // On D1 a write can be saved and its answer lost on the way back.
     await runInDurableObject(workspaceStub(), (workspace: Workspace) => {
       const store = storeOf(workspace);
@@ -237,7 +237,7 @@ describe("Rename the workspace", () => {
       vi.spyOn(storeOf(workspace), "account").mockReturnValueOnce(new Promise((resolve) => (finishReading = resolve)));
       const reading = workspace.bootstrap(null, null);
       expect(await workspace.changeAccount(credentials, { name: "Ember Studio" }, "ember.test")).toEqual(named("Ember Studio"));
-      finishReading({ ...named("Ember"), joinCode: "aB3d-Ef5h-iJ7k", updatedAt: new Date().toISOString(), storedLogo: null, emailFrom: null, resendApiKey: null, deployedAddress: null, otherAddresses: [], turnstileKeys: null, assistant: null, assistantMost: TOP_LEVELS, assistantInstructions: "", assistantPromptTemplate: null, huddles: null, outsideAi: false, blockedWords: [] });
+      finishReading({ ...named("Spark"), joinCode: "aB3d-Ef5h-iJ7k", updatedAt: new Date().toISOString(), storedLogo: null, emailFrom: null, resendApiKey: null, deployedAddress: null, otherAddresses: [], turnstileKeys: null, assistant: null, assistantMost: TOP_LEVELS, assistantInstructions: "", assistantPromptTemplate: null, huddles: null, outsideAi: false, blockedWords: [] });
       await reading;
     });
     expect((await bootstrap()).account.name).toBe("Ember Studio");
@@ -247,7 +247,7 @@ describe("Rename the workspace", () => {
 describe("Workspace tagline", () => {
   const TAGLINE = "Engines for every occasion";
   /** The new workspace, with `tagline`. */
-  const tagged = (tagline: string): Account => ({ ...named("Ember"), tagline });
+  const tagged = (tagline: string): Account => ({ ...named("Spark"), tagline });
 
   it("has none until an administrator gives it one", async () => {
     expect((await bootstrap()).account.tagline).toBe("");
@@ -276,7 +276,7 @@ describe("Workspace tagline", () => {
     // As long as it can be, once it's kept, though more was sent.
     const longest = "x".repeat(MAX_TAGLINE_LENGTH);
     expect(await (await change(administrator, { tagline: `  ${longest}\n` })).json()).toEqual({ account: tagged(longest) });
-    expect(await (await change(administrator, { tagline: " \n " })).json()).toEqual({ account: named("Ember") });
+    expect(await (await change(administrator, { tagline: " \n " })).json()).toEqual({ account: named("Spark") });
     expect(JSON.parse((await storedSettings()).settings!)).toEqual({ restrict_room_creation_to_administrators: false, tagline: "" });
   });
 
@@ -286,11 +286,11 @@ describe("Workspace tagline", () => {
     await workspaceSql("UPDATE accounts SET updated_at = ?", long);
 
     // As workspace settings send both, with the tagline blank before there's one.
-    const unchanged = await change(administrator, { name: "Ember", tagline: "" });
-    expect(await unchanged.json()).toEqual({ account: named("Ember") });
+    const unchanged = await change(administrator, { name: "Spark", tagline: "" });
+    expect(await unchanged.json()).toEqual({ account: named("Spark") });
     expect(await storedSettings()).toEqual({ settings: '{"restrict_room_creation_to_administrators":false}', updated_at: long });
 
-    const changed = await change(administrator, { name: "Ember", tagline: TAGLINE });
+    const changed = await change(administrator, { name: "Spark", tagline: TAGLINE });
     expect(await changed.json()).toEqual({ account: tagged(TAGLINE) });
     expect((await storedSettings()).updated_at > long).toBe(true);
   });
@@ -314,7 +314,7 @@ describe("Workspace tagline", () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: "Only administrators can change the workspace" });
     }
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -326,7 +326,7 @@ describe("Workspace tagline", () => {
     const response = await change(administrator, body);
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: TAGLINE_TOO_LONG });
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -345,7 +345,7 @@ describe("Workspace tagline", () => {
 
 describe("Navigation icons", () => {
   /** The new workspace, with `navigationIcons`. */
-  const iconed = (navigationIcons: Account["navigationIcons"]): Account => ({ ...named("Ember"), navigationIcons });
+  const iconed = (navigationIcons: Account["navigationIcons"]): Account => ({ ...named("Spark"), navigationIcons });
   const storedIcons = async () => (JSON.parse((await storedSettings()).settings!) as { ember_navigation_icons?: unknown }).ember_navigation_icons;
 
   it("has none chosen until an administrator chooses some", async () => {
@@ -389,10 +389,10 @@ describe("Navigation icons", () => {
     await workspaceSql("UPDATE accounts SET updated_at = ?", long);
 
     // A slot given the icon it has, or its own while it has its own, changes nothing.
-    await change(administrator, { name: "Ember", navigationIcons: { home: "", activity: "iconoir:regular:bell" } });
+    await change(administrator, { name: "Spark", navigationIcons: { home: "", activity: "iconoir:regular:bell" } });
     expect((await storedSettings()).updated_at).toBe(long);
 
-    const response = await change(administrator, { name: "Ember", tagline: "Engines", settings: { hideTranslationButtons: false }, navigationIcons: { admin: "settings" } });
+    const response = await change(administrator, { name: "Spark", tagline: "Engines", settings: { hideTranslationButtons: false }, navigationIcons: { admin: "settings" } });
     expect((await response.json()) as { account: Account }).toMatchObject({ account: { tagline: "Engines", hideTranslationButtons: false, navigationIcons: { admin: "settings" } } });
     expect(JSON.parse((await storedSettings()).settings!)).toEqual({
       ember_default_room_order: [3, 1],
@@ -423,7 +423,7 @@ describe("Navigation icons", () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: "Only administrators can change the workspace" });
     }
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -436,7 +436,7 @@ describe("Navigation icons", () => {
     const response = await change(administrator, body);
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: NAVIGATION_ICONS_REFUSED });
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -473,7 +473,7 @@ describe("Join link", () => {
 });
 
 describe("Translation buttons", () => {
-  const shown = { ...named("Ember"), hideTranslationButtons: false };
+  const shown = { ...named("Spark"), hideTranslationButtons: false };
 
   it("hides them until an administrator shows them, before first run too", async () => {
     expect((await bootstrap()).account.hideTranslationButtons).toBe(true);
@@ -496,7 +496,7 @@ describe("Translation buttons", () => {
 
     await change(administrator, { settings: { hideTranslationButtons: true } });
     expect(JSON.parse((await storedSettings()).settings!)).toEqual({ restrict_room_creation_to_administrators: false, hide_translation_buttons: true });
-    expect((await bootstrap(grace)).account).toEqual(named("Ember"));
+    expect((await bootstrap(grace)).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -530,8 +530,8 @@ describe("Translation buttons", () => {
     const long = "2026-01-01T00:00:00.000Z";
     await workspaceSql("UPDATE accounts SET updated_at = ?", long);
 
-    const unchanged = await change(administrator, { name: "Ember", settings: { hideTranslationButtons: true } });
-    expect(await unchanged.json()).toEqual({ account: named("Ember") });
+    const unchanged = await change(administrator, { name: "Spark", settings: { hideTranslationButtons: true } });
+    expect(await unchanged.json()).toEqual({ account: named("Spark") });
     expect(await storedSettings()).toEqual({ settings: '{"restrict_room_creation_to_administrators":false}', updated_at: long });
 
     const changed = await change(administrator, { name: "Ember Studio", settings: { hideTranslationButtons: false } });
@@ -566,7 +566,7 @@ describe("Translation buttons", () => {
       expect(response.status).toBe(403);
       expect(await response.json()).toEqual({ error: "Only administrators can change the workspace" });
     }
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 
   it.each([
@@ -579,7 +579,7 @@ describe("Translation buttons", () => {
     const response = await change(administrator, body);
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error });
-    expect((await bootstrap()).account).toEqual(named("Ember"));
+    expect((await bootstrap()).account).toEqual(named("Spark"));
   });
 });
 
@@ -659,7 +659,7 @@ describe("Regenerate the join link", () => {
       vi.spyOn(storeOf(workspace), "account").mockReturnValueOnce(new Promise((resolve) => (finishReading = resolve)));
       const reading = workspace.bootstrap(null, null);
       const regenerated = await workspace.regenerateJoinCode(credentials);
-      finishReading({ ...named("Ember"), joinCode: old, updatedAt: new Date().toISOString(), storedLogo: null, emailFrom: null, resendApiKey: null, deployedAddress: null, otherAddresses: [], turnstileKeys: null, assistant: null, assistantMost: TOP_LEVELS, assistantInstructions: "", assistantPromptTemplate: null, huddles: null, outsideAi: false, blockedWords: [] });
+      finishReading({ ...named("Spark"), joinCode: old, updatedAt: new Date().toISOString(), storedLogo: null, emailFrom: null, resendApiKey: null, deployedAddress: null, otherAddresses: [], turnstileKeys: null, assistant: null, assistantMost: TOP_LEVELS, assistantInstructions: "", assistantPromptTemplate: null, huddles: null, outsideAi: false, blockedWords: [] });
       await reading;
       return regenerated;
     });

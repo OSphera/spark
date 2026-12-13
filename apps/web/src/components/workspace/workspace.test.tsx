@@ -313,7 +313,7 @@ describe("Go back to the last room", () => {
     expect(screen.getByRole("main")).toHaveTextContent("Ada");
     expect(screen.getByRole("main").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(location.pathname).toBe("/");
-    expect(railCurrent()).toEqual(["Ember home", "Home"]);
+    expect(railCurrent()).toEqual(["Spark home", "Home"]);
   });
 
   it("goes back from workspace settings to the room visited last, by way of a room's settings", async () => {
@@ -886,7 +886,7 @@ describe("Rail", () => {
   it("titles the logo with the workspace's name", async () => {
     showWorkspace("/rooms/general");
     await roomHeading();
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
   });
 
   it("marks Home on a room's page, and Workspace on community settings' pages, a room's settings among them", async () => {
@@ -2297,7 +2297,7 @@ describe("Conversations drawer on phones", () => {
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     expect(within(drawer).getByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
     expect(within(drawer).queryByRole("complementary")).not.toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: "Ember home" })).toHaveFocus();
+    expect(within(drawer).getByRole("link", { name: "Spark home" })).toHaveFocus();
     expect(drawer).not.toContainElement(screen.getByRole("button", { name: "Close navigation", expanded: true, hidden: true }));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

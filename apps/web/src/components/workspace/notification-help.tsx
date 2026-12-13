@@ -209,11 +209,11 @@ function SystemSettings({ platform, open }: SectionProps) {
           </li>
         </Steps>
       ) : edge && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : (firefox || chrome) && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : safari && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : (safari || chrome) && ios ? (
         <Steps>
           <li>

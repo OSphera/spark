@@ -208,11 +208,11 @@ describe("Sending email", () => {
       {
         from: { name: "Ember Team", email: "chat@example.com" },
         to: "ada@example.com",
-        subject: "Test email from Ember",
-        text: "This is a test email from Ember, at https://ember.test.\n\nIt reached you, so Spark can send email.\n",
+        subject: "Test email from Spark",
+        text: "This is a test email from Spark, at https://ember.test.\n\nIt reached you, so Spark can send email.\n",
         html: expect.stringContaining('<a href="https://ember.test">https://ember.test</a>') as unknown,
       },
-      expect.objectContaining({ from: { name: "Ember", email: "chat@example.com" }, to: "ada@example.com" }),
+      expect.objectContaining({ from: { name: "Spark", email: "chat@example.com" }, to: "ada@example.com" }),
     ]);
   });
 
@@ -303,8 +303,8 @@ describe("Sending email", () => {
     expect(request!.body).toEqual({
       from: '"Acme, Inc." <chat@acme.example>',
       to: ["ada@example.com"],
-      subject: "Test email from Ember",
-      text: "This is a test email from Ember, at https://ember.test.\n\nIt reached you, so Spark can send email.\n",
+      subject: "Test email from Spark",
+      text: "This is a test email from Spark, at https://ember.test.\n\nIt reached you, so Spark can send email.\n",
       html: expect.stringContaining("It reached you, so Spark can send email.") as unknown,
     });
   });
@@ -374,7 +374,7 @@ describe("Sending email", () => {
     await withWorkspaceEnv({ EMAIL: binding }, async () => expect((await sendTest(administrator)).status).toBe(200));
     expect(sent).toEqual([]);
     expect(requests).toHaveLength(2);
-    expect(requests[1]).toMatchObject({ url: "https://api.resend.com/emails", method: "POST", body: expect.objectContaining({ from: "Ember <chat@example.com>", to: ["ada@example.com"] }) as unknown });
+    expect(requests[1]).toMatchObject({ url: "https://api.resend.com/emails", method: "POST", body: expect.objectContaining({ from: "Spark <chat@example.com>", to: ["ada@example.com"] }) as unknown });
     expect(requests[1]!.headers.get("Authorization")).toBe(`Bearer ${RESEND_KEY}`);
 
     // Given again, it's sealed afresh.

@@ -33,7 +33,7 @@ export const RELAY_ON = "Cloudflare made the relay's servers with the key. Whoev
 const turnDashboard = (accountId: string | null) => dashboard(accountId, "calls");
 
 /** What the line under the API token says while there's nothing else to say. */
-const TOKEN_KEPT = "Ember keeps it encrypted.";
+const TOKEN_KEPT = "Spark keeps it encrypted.";
 /** Or when Ember has a TURN key, which Change key starts from. */
 const KEY_KEPT = "Ember has a TURN key already. Give another's to relay through it instead.";
 /** Or while the Worker asks Cloudflare about the key. */

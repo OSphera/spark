@@ -108,7 +108,7 @@ describe("First run's question about huddles", () => {
     expect(within(keys!).getByRole("heading", { level: 2, name: "Copy the app's keys here" })).toBeVisible();
     await waitFor(() => expect(dashboardButton()).toHaveAttribute("href", `https://dash.cloudflare.com/${ACCOUNT_ID}/realtime/sfu`));
     expect(dashboardButton()).toHaveAttribute("target", "_blank");
-    expect(appSecretField()).toHaveAccessibleDescription("Ember keeps it encrypted.");
+    expect(appSecretField()).toHaveAccessibleDescription("Spark keeps it encrypted.");
     // Nothing to save until both keys are typed.
     expect(button("Save and continue")).toBeDisabled();
     expect(button("Back")).toBeEnabled();

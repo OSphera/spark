@@ -6,18 +6,18 @@ const manifest = async (path = "/webmanifest.json") => (await (await api(path)).
 beforeEach(freshDeploy);
 
 describe("Web app manifest", () => {
-  it("answers JSON without sign-in, naming the app Ember until the workspace is set up", async () => {
+  it("answers JSON without sign-in, naming the app Spark until the workspace is set up", async () => {
     const response = await api("/webmanifest.json");
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
     expect(response.headers.get("Cache-Control")).toBe("no-cache");
-    expect(await response.json()).toMatchObject({ name: "Ember" });
+    expect(await response.json()).toMatchObject({ name: "Spark" });
   });
 
   it("names the app after the workspace", async () => {
     const setUp = await api("/api/first_run", { method: "POST", body: JSON.stringify({ name: "Ada Lovelace", emailAddress: "ada@example.com", password: "12345678" }) });
     expect(setUp.status).toBe(201);
-    expect(await manifest()).toMatchObject({ name: "Ember" });
+    expect(await manifest()).toMatchObject({ name: "Spark" });
 
     const rename = await api("/api/account", { method: "PATCH", headers: { Cookie: cookieOf(setUp) }, body: JSON.stringify({ name: "Analytical Engines" }) });
     expect(rename.status).toBe(200);
@@ -26,7 +26,7 @@ describe("Web app manifest", () => {
 
   it("lists Spark's icons and screenshots and Campfire's shortcuts, colors and categories, with this project's description", async () => {
     expect(await manifest()).toEqual({
-      name: "Ember",
+      name: "Spark",
       icons: [
         { src: "/logos/app-icon-192.png", type: "image/png", sizes: "192x192" },
         { src: "/logos/app-icon.png", type: "image/png", sizes: "512x512" },
