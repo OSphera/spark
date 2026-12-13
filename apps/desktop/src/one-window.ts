@@ -151,6 +151,7 @@ export class OneWindow implements Windows {
   page(): WebContents | undefined {
     // The page showing, unless another of the app's windows is in front, whose own page the menus find.
     if (BrowserWindow.getFocusedWindow() !== null || this.#selected === null) return undefined;
+    if (this.#window === null || !isShowing(this.#window)) return undefined;
     return this.#views.get(this.#selected)?.webContents;
   }
 
@@ -257,10 +258,11 @@ export class OneWindow implements Windows {
     const contents = view.webContents;
     view.setBackgroundColor(backgroundColour());
     view.setVisible(false);
-    // Before the app asks whether to leave a page with changes it hasn't saved, that page's tab is chosen,
-    // so the question is asked over the page it's about. Heard first, ahead of the guard that asks.
+    // Before the app asks whether to leave a page with changes it hasn't saved, that page's tab is chosen
+    // and the window shown, so the question is asked over the page it's about. Heard first, ahead of the guard.
     contents.on("will-prevent-unload", () => {
       if (this.#selected !== site.id && this.#views.get(site.id) === view) this.#select(site.id);
+      if (this.#window !== null && !this.#window.isDestroyed() && !isShowing(this.#window)) this.#window.show();
     });
     this.#guard.guard(contents, site.id, () => this.#stay());
     contents.on("page-title-updated", () => this.#title());
@@ -355,7 +357,8 @@ export class OneWindow implements Windows {
   /** Asks the site with `id` its name again, which its administrators can change, for its tab and the Sites menu. */
   async #rename(id: string): Promise<void> {
     const checked = await checkSite(this.#addressOf(id), fetchFollowing);
-    if (typeof checked !== "string" && checked.name !== this.#sites.find(id)?.name) this.#sites.update(id, { name: checked.name });
+    const current = this.#sites.find(id);
+    if (current !== undefined && typeof checked !== "string" && checked.name !== current.name) this.#sites.update(id, { name: checked.name });
   }
 
   /** Lays the strip across the window's top and every site's page below it. */

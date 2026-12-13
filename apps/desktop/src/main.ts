@@ -134,8 +134,15 @@ function start(): void {
 
   /** Whether the app is quitting to start again with its sites shown the other way, which it does only once the quit is sure. */
   let changingWindows = false;
-  // A page with changes it hasn't saved may keep the app running, so the choice then waits for its next start.
-  app.on("web-contents-created", (_event, contents) => contents.on("will-prevent-unload", () => (changingWindows = false)));
+  // A page with changes it hasn't saved may keep the app running, so the choice then waits for its next start;
+  // check after the guard's synchronous askToLeave listener so choosing "Leave" still relaunches.
+  app.on("web-contents-created", (_event, contents) =>
+    contents.on("will-prevent-unload", (event) => {
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) changingWindows = false;
+      });
+    }),
+  );
 
   const showMenu = () => {
     const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site), oneWindow: (settings.get().windows ?? (oneWindow ? "one" : "each")) === "one", setOneWindow, page: oneWindow ? () => windows.page() : undefined };
