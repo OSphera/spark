@@ -359,6 +359,21 @@ describe("New direct message dialog", () => {
     expect(status()).toHaveTextContent("Choose one or more people.");
   });
 
+  it("says why when the server refuses the conversation, until the people picked change", async () => {
+    const { answer } = holdStart();
+    const { user, onFailed } = showDialog();
+    await user.click(option("Grace Hopper"));
+    await user.click(start());
+    const reason = "Scout is Grace Hopper's agent, so only Grace Hopper can start a direct message with Scout.";
+    await answer(Response.json({ error: reason }, { status: 403 }));
+    expect(status()).toHaveTextContent(reason);
+    expect(chips()).toEqual(["Grace Hopper"]);
+    expect(onFailed).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Remove Grace Hopper" }));
+    expect(status()).toHaveTextContent("Choose one or more people.");
+  });
+
   it("hands on a session that's ended", async () => {
     const { answer } = holdStart();
     const { user, onFailed } = showDialog();

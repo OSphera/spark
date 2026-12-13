@@ -83,7 +83,7 @@ import {
 import { agentsName } from "@ember/protocol/agents";
 import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
 import { parseHuddleSoundChanges, type HuddleSoundsChanged, type PastHuddles } from "@ember/protocol/huddles";
-import { AGENT_DIRECT_REFUSED } from "@ember/protocol/personal-agents";
+import { agentDirectRefused } from "@ember/protocol/personal-agents";
 import { parseNewReport, parseReportHandling, type HandledReports, type Reports } from "@ember/protocol/reports";
 import { mentionPromptItem, specialMentionPromptItem, type SpecialMention } from "@ember/richtext";
 import { isAccountLogoPath, showAccountLogo, storeLogo } from "./account-logo";
@@ -1049,7 +1049,8 @@ async function deleteSection(request: Request, env: Env, id: SectionId): Promise
 /**
  * Starts a DM with the people it names, or opens the one they have, as New direct message does: 201 for
  * a new DM and 200 for one they had, or 403 for a new one with someone who has blocked you, which says
- * only that they aren't taking direct messages, and 403 when it names someone else's personal agent.
+ * only that they aren't taking direct messages, and 403 when it names someone else's personal agent,
+ * which says whose it is. New direct message shows either reason as it is.
  */
 async function startDirect(request: Request, env: Env): Promise<Response> {
   const credentials = await credentialsOf(request, env);
@@ -1058,7 +1059,7 @@ async function startDirect(request: Request, env: Env): Promise<Response> {
   if (typeof direct === "string") return problem(422, direct);
   const started = await workspace(env).startDirect(credentials, direct.userIds);
   if (!started) return problem(401, "Not signed in");
-  if (started === "agent") return problem(403, AGENT_DIRECT_REFUSED);
+  if ("agent" in started) return problem(403, agentDirectRefused(started.agent, started.owner));
   if ("refusedBy" in started) return problem(403, notTakingDirects(started.refusedBy));
   return json({ room: started.room } satisfies StartedDirect, { status: started.started ? 201 : 200 });
 }

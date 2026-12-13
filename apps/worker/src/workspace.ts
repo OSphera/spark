@@ -3407,16 +3407,21 @@ export class Workspace extends DurableObject<Env> {
    * an administrator who names with it anyone who isn't one, a member or a bot, who would read what it
    * says (`DIRECT_PEOPLE`). A group of people has one DM, so the one they have opens again, but a new one
    * is refused when someone it names has blocked them, answering the name of the first of those by name.
-   * Answers the DM, and whether it's new, or null without a valid session, or "agent" when it names
-   * someone else's personal agent. Everyone in a new DM sees it in their sidebars at once, and nobody
-   * else hears of it.
+   * Answers the DM, and whether it's new, or null without a valid session, or, when it names someone
+   * else's personal agent, the names of the first such agent it names and of its person. Everyone in a
+   * new DM sees it in their sidebars at once, and nobody else hears of it.
    */
-  async startDirect(credentials: Credentials, userIds: UserId[]): Promise<{ room: DirectRoom; started: boolean } | { refusedBy: string } | "agent" | null> {
+  async startDirect(credentials: Credentials, userIds: UserId[]): Promise<{ room: DirectRoom; started: boolean } | { refusedBy: string } | { agent: string; owner: string } | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     // Someone's agent is only ever in rooms they're in, so only they can message it directly.
-    if (userIds.length > 0 && (await this.agentStore.picked(userIds, null)).some((agent) => agent.ownerId !== user.id)) return "agent";
+    const others = new Set(userIds.length > 0 ? (await this.agentStore.picked(userIds, null)).filter((agent) => agent.ownerId !== user.id).map((agent) => agent.id) : []);
     const people = userIds.length > 0 ? await this.store.directPeople(userIds, user.id) : [];
+    const refused = userIds.find((id) => others.has(id));
+    if (refused !== undefined) {
+      const owner = (await this.agentStore.ownersOf([refused])).get(refused)!;
+      return { agent: people.find((person) => person.id === refused)!.name, owner: owner.name };
+    }
     const memberIds = [user.id, ...people.map((person) => person.id)];
     const direct = await this.store.startDirect(sortableId(), user.id, memberIds, new Date().toISOString());
     if ("room" in direct && direct.started) this.tell(direct.room.members.map((member) => member.id), { type: "room.saved", room: direct.room });
