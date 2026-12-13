@@ -297,6 +297,10 @@ test("forgets a removed site's sign-in, and closes the window with its last site
 });
 
 test("offers the choice of one window or a window for each site, kept for the next start", async ({ app }) => {
+  // How the app first shows its sites is kept as it starts, before there's a site: someone who starts with
+  // one window still has it once they've added sites and started the app again.
+  const kept = () => app.electron.evaluate(({ app }) => JSON.parse((process.mainModule!.require("node:fs") as typeof import("node:fs")).readFileSync(`${app.getPath("userData")}/settings.json`, "utf8")) as { windows?: string });
+  expect(await kept()).toMatchObject({ windows: "one" });
   const { fernwood } = await addBoth(app);
   const view = () => app.electron.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.find((item) => item.label === "View")?.submenu?.items.map(({ label, checked }) => ({ label, checked })));
   expect(await view()).toContainEqual({ label: "One Window for All Sites", checked: true });
