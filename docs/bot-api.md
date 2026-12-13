@@ -14,7 +14,7 @@ curl -H 'Authorization: Bearer <bot key>' -F "attachment=@/path/to/file" https:/
 | Request | Does |
 | --- | --- |
 | `POST /bot/rooms/<room id>/messages` | Posts the body, or the file a form sends as `attachment`. With `?thread=<message id>` it posts in that message's thread. |
-| `GET /bot/rooms/<room id>/messages` | Reads a page of the room's messages as JSON, oldest first, with `?before`, `?after`, or `?thread=<message id>` to read a thread. |
+| `GET /bot/rooms/<room id>/messages` | Reads a page of the room's messages as JSON, oldest first, with `?before`, `?after`, `?threads=1` to include thread replies in the feed, or `?thread=<message id>` to read one thread. |
 | `PUT` or `PATCH /bot/rooms/<room id>/messages/<message id>` | Replaces the text, or the file, of the bot's own message. |
 | `DELETE /bot/rooms/<room id>/messages/<message id>` | Deletes the bot's own message. |
 | `POST /bot/rooms/<room id>/messages/<message id>/boosts` | Boosts a message with the body. |
@@ -73,12 +73,11 @@ A reply in a thread belongs to its thread's **parent**, the top-level message it
 - **Reply in it** with `POST /bot/rooms/<room id>/messages?thread=<parent id>`. A file posted as a form
   takes the same parameter.
 - **`?thread=` must name the parent.** A reply has no thread of its own, so naming one answers 404, even
-  when the reply was also sent to the room. The message JSON has no parent field, but a reply's `url`
-  ends in `/threads/<parent id>/@<reply id>`, which names it.
-- **The room's page doesn't show threads.** It marks no message as having replies, and leaves out each
-  reply that wasn't also sent to the room. A bot that reads only the room misses what's said in
-  threads. To follow them, ask `?thread=` of the top-level messages you care about, the newest few say,
-  and keep a cursor for each thread as well as the room's.
+  when the reply was also sent to the room. Every reply carries `parent_id`, and every parent with replies
+  carries `thread: { count, latest_at }`.
+- **Follow a room's full activity, threads included,** with `GET /bot/rooms/<room id>/messages?after=<cursor>&threads=1`
+  (or `threads=true`). That returns both top-level messages and thread-only replies in order, each reply
+  with its `parent_id`, so a bot can keep a single cursor per room without polling individual threads.
 
 A post answers `201` with no body, and the new message's address in `Location`. The id is the last part,
 after the `@`.
