@@ -318,8 +318,10 @@ export class OneWindow implements Windows {
     view.setBackgroundColor(backgroundColour());
     view.setVisible(false);
     // Before the app asks whether to leave a page with changes it hasn't saved, that page's tab is chosen
-    // and the window shown, so the question is asked over the page it's about. Heard first, ahead of the guard.
+    // and the window shown, so the question is asked over the page it's about: the site's own, not its
+    // service's, should that be showing in its place. Heard first, ahead of the guard.
     contents.on("will-prevent-unload", () => {
+      if (this.#views.get(site.id) === view && this.#inService.delete(site.id) && this.#selected === site.id) this.#select(site.id);
       if (this.#selected !== site.id && this.#views.get(site.id) === view) this.#select(site.id);
       if (this.#window !== null && !this.#window.isDestroyed() && !isShowing(this.#window)) this.#window.show();
     });

@@ -277,3 +277,22 @@ test("shows a site's own page again for a notification clicked, and forgets its 
   await again.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect((await pageAt(app, calendar.origin)).getByRole("heading")).toHaveText("Signed out at Calendar");
 });
+
+test("asks about a site's own page with changes it hasn't saved over that page, not over its service's showing in its place", async ({ app }) => {
+  const { fernwood, calendar, atFernwood } = await addWithServices(app);
+  await keepQuestions(app, "Open Here");
+  await atFernwood.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
+  // A page asks only once someone has done something on it, as the click on its link is.
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect.poll(() => inSight(app, fernwood.origin, calendar.origin)).toEqual([false, true]);
+
+  await app.answer("Stay");
+  await app.electron.evaluate(({ app }) => app.quit());
+  await expect.poll(() => inSight(app, fernwood.origin, calendar.origin, BAR)).toEqual([true, false, false]);
+  expect(atFernwood.isClosed()).toBe(false);
+
+  await app.answer("Leave");
+  const closed = app.electron.waitForEvent("close");
+  await app.electron.evaluate(({ app }) => app.quit()).catch(() => {});
+  await closed;
+});

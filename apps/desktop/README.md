@@ -99,9 +99,9 @@ many conversations are unread, through `preload/site.cts` and `site-bridge.ts`, 
 `apps/web/src/lib/desktop-app.ts`; `site-notifications.ts` shows the notifications, `app-badge.ts`
 counts the unread on the app's icon (drawn by `badge-image.ts` on Windows), and `tray.ts` keeps the
 tray's icon. Electron's security checklist holds throughout: every window is sandboxed with context
-isolation and no Node, and only three kinds of page have a preload: Add Site's, which exposes one
-function, the tab strip's, which handles tab clicks and unread badges, and the sites' windows', whose
-bridge the app heeds only from the site's own pages.
+isolation and no Node, and only four kinds of page have a preload: Add Site's, which exposes one
+function, the tab strip's, which handles tab clicks and unread badges, the service bar's, which says
+what's chosen in it, and the sites' windows', whose bridge the app heeds only from the site's own pages.
 
 GitHub Actions' **Desktop** workflow, from Ember, would type-check, test and package the app on macOS,
 Windows and Linux whenever a pull request changes it, but it runs only in Ember's repository: Spark has
