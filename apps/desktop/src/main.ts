@@ -1,10 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BaseWindow, dialog, ipcMain, Menu } from "electron";
 import path from "node:path";
 import type { AddSiteOutcome } from "./add-site-bridge.ts";
 import { AddSiteWindow } from "./add-site-window.ts";
 import { AppBadge } from "./app-badge.ts";
+import { AppSettings, windowsModeOf } from "./app-settings.ts";
 import { registerPagesScheme } from "./app-pages.ts";
 import { applicationMenu } from "./menu.ts";
+import { OneWindow } from "./one-window.ts";
 import { siteAddressOf } from "./site-address.ts";
 import { countOf, notificationOf, NOTIFY, SET_BADGE } from "./site-bridge.ts";
 import { checkSite } from "./site-check.ts";
@@ -14,6 +16,7 @@ import { forgetSession, stillForgetting } from "./site-session.ts";
 import { isShowing, SiteWindows } from "./site-window.ts";
 import { Sites, type Site } from "./sites.ts";
 import { AppTray } from "./tray.ts";
+import { windowForEach, type Windows } from "./windows.ts";
 
 // Ember's desktop app: a window for each Ember site added to it, opening the site's own Ember, as a
 // browser tab would, with what a tab can't have: a place in the Dock or taskbar, its notifications and
@@ -34,8 +37,13 @@ else app.quit();
 
 function start(): void {
   const sites = new Sites(path.join(app.getPath("userData"), "sites.json"));
-  const windows = new SiteWindows(sites);
   const addSiteWindow = new AddSiteWindow(addSite);
+  // Spark: every site in one window, a tab each, or each in a window of its own, as the person chose in View.
+  const settings = new AppSettings(path.join(app.getPath("userData"), "settings.json"));
+  const oneWindow = windowsModeOf(settings.get().windows, process.env.SPARK_DESKTOP_WINDOWS, sites.list().length > 0) === "one";
+  // Kept from the first start, so that someone who starts with one window, having no sites yet, still has it once they've added some.
+  if (settings.get().windows === undefined) settings.update({ windows: oneWindow ? "one" : "each" });
+  const windows: Windows = oneWindow ? new OneWindow(sites, settings, { addSite: () => addSiteWindow.show() }) : windowForEach(new SiteWindows(sites));
   const notifications = new SiteNotifications((id, path) => {
     const site = sites.find(id);
     if (site) windows.show(site, path);
@@ -51,7 +59,10 @@ function start(): void {
   });
   ipcMain.on(SET_BADGE, (event, value: unknown) => {
     const [site, count] = [windows.siteOfSender(event), countOf(value)];
-    if (site && count !== null) badge.count(event.sender, site.id, count);
+    if (site && count !== null) {
+      badge.count(event.sender, site.id, count);
+      windows.count(event.sender, site.id, count);
+    }
   });
 
   /** Adds the site at the address typed, unless it's been added already, and opens its window. */
@@ -79,7 +90,7 @@ function start(): void {
     // Site once there's none, rather than the app being left out of sight, or quitting.
     if (!windows.anyShowingBut(site.id)) showSite(sites.list()[0]);
     // Closed first, so that the site's pages can't keep anything in its session as it's forgotten.
-    windows.close(site.id);
+    await windows.close(site.id);
     await forgetSession(site.id);
   }
 
@@ -105,16 +116,37 @@ function start(): void {
 
   /** Brings the app to the front: the window in front last, where any's showing, or else the window of the site that was. */
   function showApp(): void {
-    const focused = BrowserWindow.getFocusedWindow();
-    const window = focused !== null && isShowing(focused) ? focused : BrowserWindow.getAllWindows().find(isShowing);
+    // Spark: BaseWindow's, which the one window is, as every BrowserWindow is too.
+    const focused = BaseWindow.getFocusedWindow();
+    const window = focused !== null && isShowing(focused) ? focused : BaseWindow.getAllWindows().find(isShowing);
     if (window === undefined) return showSite(windows.lastShown() ?? sites.list()[0]);
     if (window.isMinimized()) window.restore();
     window.focus();
   }
 
+  /** Spark: keeps the choice of one window or a window each, and starts the app again to show its sites that way. */
+  function setOneWindow(one: boolean): void {
+    settings.update({ windows: one ? "one" : "each" });
+    showMenu();
+    changingWindows = true;
+    app.quit();
+  }
+
+  /** Whether the app is quitting to start again with its sites shown the other way, which it does only once the quit is sure. */
+  let changingWindows = false;
+  // A page with changes it hasn't saved may keep the app running, so the choice then waits for its next start;
+  // check after the guard's synchronous askToLeave listener so choosing "Leave" still relaunches.
+  app.on("web-contents-created", (_event, contents) =>
+    contents.on("will-prevent-unload", (event) => {
+      queueMicrotask(() => {
+        if (!event.defaultPrevented) changingWindows = false;
+      });
+    }),
+  );
+
   const showMenu = () => {
-    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site) };
-    Menu.setApplicationMenu(applicationMenu(sites.list(), windows.siteOf(BrowserWindow.getFocusedWindow()), actions));
+    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site), oneWindow: (settings.get().windows ?? (oneWindow ? "one" : "each")) === "one", setOneWindow, page: oneWindow ? () => windows.page() : undefined };
+    Menu.setApplicationMenu(applicationMenu(sites.list(), windows.shown(), actions));
   };
   sites.onChange(showMenu);
   windows.onChange(showMenu);
@@ -135,7 +167,11 @@ function start(): void {
   app.on("will-quit", (event) => {
     // A site just removed is forgotten before the app quits, rather than left half forgotten.
     const forgetting = stillForgetting();
-    if (forgetting === null) return;
+    if (forgetting === null) {
+      // Spark: started again as it quits, to show its sites the other way, as View's choice asked.
+      if (changingWindows) app.relaunch();
+      return;
+    }
     event.preventDefault();
     void forgetting.then(() => app.quit());
   });

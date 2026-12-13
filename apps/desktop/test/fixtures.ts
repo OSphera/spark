@@ -32,17 +32,19 @@ export interface App {
   close(title: string): Promise<void>;
 }
 
-export const test = base.extend<{ app: App }>({
-  app: async ({}, use) => {
+export const test = base.extend<{ app: App; windows: "one" | "each" }>({
+  // Spark: how the app shows its sites, each in a window of its own unless a file's tests ask for the one window.
+  windows: ["each", { option: true }],
+  app: async ({ windows }, use) => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ember-desktop-"));
-    let electron = await launch(folder);
+    let electron = await launch(folder, windows);
     await use({
       get electron() {
         return electron;
       },
       async restart() {
         await electron.close();
-        electron = await launch(folder);
+        electron = await launch(folder, windows);
       },
       sites: () => (JSON.parse(fs.readFileSync(path.join(folder, "sites.json"), "utf8")) as { sites: Site[] }).sites,
       openedOutside: () => electron.evaluate(() => (globalThis as { openedOutside?: string[] }).openedOutside ?? []),
@@ -99,17 +101,17 @@ export const test = base.extend<{ app: App }>({
 });
 
 /**
- * Starts the app with its sites in `folder`, noting what it opens outside itself rather than opening it,
+ * Starts the app with its sites in `folder`, showing them as `windows` says, noting what it opens outside itself rather than opening it,
  * and answering yes for macOS when the app asks to use the camera and microphone, which would otherwise
  * ask whoever runs the tests, or wait for an answer on CI's Mac.
  */
-async function launch(folder: string): Promise<ElectronApplication> {
+async function launch(folder: string, windows: "one" | "each"): Promise<ElectronApplication> {
   const electron = await _electron.launch({
     args: ["--use-fake-device-for-media-stream", "-r", LAZY_GLOBALS, DESKTOP],
     // Chromium's sandbox, which Playwright leaves off on Linux unless asked, runs as on people's computers,
     // but as root, as in a container, where it can't start.
     chromiumSandbox: process.getuid?.() !== 0,
-    env: { ...process.env, EMBER_DESKTOP_USER_DATA: folder },
+    env: { ...process.env, EMBER_DESKTOP_USER_DATA: folder, SPARK_DESKTOP_WINDOWS: windows },
   });
   await electron.evaluate(({ shell, systemPreferences }) => {
     const opened: string[] = [];

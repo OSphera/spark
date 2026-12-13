@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeImage, type WebContents } from "electron";
+import { app, BaseWindow, nativeImage, type WebContents } from "electron";
 import { BADGE_PIXELS, badgePixels } from "./badge-image.ts";
 import { UnreadCounts } from "./unread-counts.ts";
 
@@ -35,12 +35,13 @@ export class AppBadge {
     const total = this.#counts.total();
     if (total === before) return;
     if (!isWindows) app.setBadgeCount(total);
-    else for (const window of BrowserWindow.getAllWindows()) overlay(window, total);
+    // Spark: BaseWindow's, which the one window is, as every BrowserWindow is too.
+    else for (const window of BaseWindow.getAllWindows()) overlay(window, total);
   }
 }
 
 /** Draws `total` over the taskbar's icon for `window`, or clears it at 0. */
-function overlay(window: BrowserWindow, total: number): void {
+function overlay(window: BaseWindow, total: number): void {
   if (window.isDestroyed()) return;
   if (total === 0) return window.setOverlayIcon(null, "");
   const image = nativeImage.createFromBitmap(badgePixels(total), { width: BADGE_PIXELS, height: BADGE_PIXELS, scaleFactor: 2 });
