@@ -41,6 +41,8 @@ function start(): void {
   // Spark: every site in one window, a tab each, or each in a window of its own, as the person chose in View.
   const settings = new AppSettings(path.join(app.getPath("userData"), "settings.json"));
   const oneWindow = windowsModeOf(settings.get().windows, process.env.SPARK_DESKTOP_WINDOWS, sites.list().length > 0) === "one";
+  // Kept from the first start, so that someone who starts with one window, having no sites yet, still has it once they've added some.
+  if (settings.get().windows === undefined) settings.update({ windows: oneWindow ? "one" : "each" });
   const windows: Windows = oneWindow ? new OneWindow(sites, settings, { addSite: () => addSiteWindow.show() }) : windowForEach(new SiteWindows(sites));
   const notifications = new SiteNotifications((id, path) => {
     const site = sites.find(id);
