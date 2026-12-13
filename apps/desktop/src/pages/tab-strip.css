@@ -1,0 +1,168 @@
+/* Spark: the strip of tabs across the top of the one window, in Ember's palette (apps/web/src/index.css), as the app's other pages are (page.css). */
+
+:root {
+  color-scheme: light dark;
+  --strip: #ececec;
+  --surface: #fafafa;
+  --foreground: #171717;
+  --muted-foreground: #5c5c5c;
+  --hover: #e0e0e0;
+  --border: #dcdcdc;
+  --focus: #171717;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --strip: #0f0f0f;
+    --surface: #1c1c1c;
+    --foreground: #f5f5f5;
+    --muted-foreground: #b0b0b0;
+    --hover: #262626;
+    --border: #343434;
+    --focus: #f5f5f5;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: var(--strip);
+  color: var(--foreground);
+  font: 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  user-select: none;
+  /* The strip is the window's title bar on a Mac: dragging it moves the window. */
+  -webkit-app-region: drag;
+}
+
+nav {
+  display: flex;
+  height: 100%;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Room for a Mac's window buttons, which sit over the strip's left end. */
+.window-buttons nav {
+  padding-left: 78px;
+}
+
+#tabs {
+  display: flex;
+  min-width: 0;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+[role="tab"] {
+  display: flex;
+  min-width: 64px;
+  max-width: 220px;
+  height: 31px;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 8px;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted-foreground);
+}
+
+[role="tab"]:hover {
+  background: var(--hover);
+}
+
+[role="tab"][aria-selected="true"] {
+  /* Its foot covers the strip's rule, so it joins the page below. */
+  margin-bottom: -1px;
+  height: 32px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Deep enough for white letters to read on, in light and dark alike. */
+.tile-0 { background: #3b4b59; }
+.tile-1 { background: #8d4419; }
+.tile-2 { background: #4d5d43; }
+.tile-3 { background: #52557e; }
+.tile-4 { background: #a52b1a; }
+.tile-5 { background: #445c65; }
+.tile-6 { background: #7a4f1b; }
+.tile-7 { background: #64564b; }
+
+.unread {
+  display: inline-flex;
+  min-width: 17px;
+  height: 17px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--foreground);
+  color: var(--surface);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+#add {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+  font-size: 18px;
+  line-height: 1;
+}
+
+#add:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}

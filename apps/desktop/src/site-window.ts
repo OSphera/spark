@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, nativeTheme, screen, shell, type IpcMainEvent, type WebContents } from "electron";
+import { BrowserWindow, dialog, nativeTheme, screen, shell, type BaseWindow, type IpcMainEvent, type WebContents } from "electron";
 import path from "node:path";
 import { pageAddress } from "./app-pages.ts";
 import { contextMenuOf } from "./context-menu.ts";
@@ -10,14 +10,14 @@ import { sessionOf } from "./site-session.ts";
 import type { Bounds, Site, Sites } from "./sites.ts";
 
 /** How large a site's window opens the first time, and how small it can be made. */
-const FIRST_SIZE = { width: 1280, height: 860 };
-const SMALLEST = { minWidth: 400, minHeight: 500 };
+export const FIRST_SIZE = { width: 1280, height: 860 };
+export const SMALLEST = { minWidth: 400, minHeight: 500 };
 
 /**
  * How the sites' windows run their pages: as a browser tab would, sandboxed, apart from the app's code and
  * without Node, but for what the preload lets the site's own pages ask of the app (site-bridge.ts).
  */
-const PAGES = { preload: path.join(import.meta.dirname, "preload", "site.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false };
+export const PAGES = { preload: path.join(import.meta.dirname, "preload", "site.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false };
 
 /** Chromium's errors for a certificate it doesn't trust, from -200 to -299. */
 const isCertificateError = (code: number) => code <= -200 && code > -300;
@@ -103,6 +103,14 @@ export class SiteWindows {
     this.#quitting = true;
     this.#showingAtQuit = new Set([...this.#windows].filter(([, window]) => isShowing(window)).map(([id]) => id));
     for (const id of this.#windows.keys()) this.#sites.update(id, { open: this.#showing(id) });
+  }
+
+  /**
+   * Spark: keeps `contents`, the page of the site with `id` in the one window (one-window.ts), to the site, as
+   * a site's own window is kept, calling `stay` as someone stays on a page with changes it hasn't saved.
+   */
+  guard(contents: WebContents, id: string, stay: () => void): void {
+    this.#keepToSite(contents, id, stay);
   }
 
   /** Calls `listener` whenever a window opens or closes. */
@@ -192,7 +200,7 @@ export class SiteWindows {
    * opening anything elsewhere outside the app, but for the site's move to another address, a custom domain
    * its pages move to or one its server redirects them to, which the window follows.
    */
-  #keepToSite(contents: WebContents, id: string): void {
+  #keepToSite(contents: WebContents, id: string, stay = () => this.#stay()): void {
     const address = () => this.#addressOf(id);
     // The address the window's page is loading from, as the last redirect left it.
     let loading = "";
@@ -241,12 +249,12 @@ export class SiteWindows {
       this.#opened.set(opened, id);
       opened.on("focus", () => this.#inFront(opened, id));
       opened.once("closed", () => this.#opened.delete(opened));
-      this.#keepToSite(opened.webContents, id);
+      this.#keepToSite(opened.webContents, id, stay);
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.on("will-prevent-unload", (event) => {
       if (askToLeave(contents)) event.preventDefault();
-      else this.#stay();
+      else stay();
     });
     contents.on("context-menu", (_event, params) => contextMenuOf(contents, params)?.popup());
     contents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
@@ -322,26 +330,26 @@ function askToLeave(contents: WebContents): boolean {
  * window is on the site, or by loading it, while it's on the app's page saying
  * the site can't be reached.
  */
-function openPage(contents: WebContents, address: string, path: string): void {
+export function openPage(contents: WebContents, address: string, path: string): void {
   if (URL.parse(contents.getURL())?.origin === address) contents.send(OPEN, path);
   else void contents.loadURL(new URL(path, address).href);
 }
 
 /** Whether `window` is showing, minimized as it may be. */
-export const isShowing = (window: BrowserWindow) => window.isVisible() || window.isMinimized();
+export const isShowing = (window: BaseWindow) => window.isVisible() || window.isMinimized();
 
 /** Puts `window` out of sight, leaving full screen first on a Mac, where its space would otherwise stay, black. */
-function hide(window: BrowserWindow): void {
+export function hide(window: BaseWindow): void {
   if (process.platform !== "darwin" || !window.isFullScreen()) return window.hide();
   window.once("leave-full-screen", () => window.hide());
   window.setFullScreen(false);
 }
 
 /** A site's window's title: its page's, then the site's name, unless the page names it already. */
-const windowTitleOf = (title: string, siteName: string) => (title.includes(siteName) ? title : `${title} · ${siteName}`);
+export const windowTitleOf = (title: string, siteName: string) => (title.includes(siteName) ? title : `${title} · ${siteName}`);
 
 /** `bounds`, where a window was, if any part of it is still on a screen, as one that's been unplugged isn't. */
-function onScreen(bounds: Bounds | undefined): Bounds | object {
+export function onScreen(bounds: Bounds | undefined): Bounds | object {
   if (bounds === undefined) return {};
   const shown = screen.getAllDisplays().some(({ workArea: area }) => bounds.x < area.x + area.width && area.x < bounds.x + bounds.width && bounds.y < area.y + area.height && area.y < bounds.y + bounds.height);
   return shown ? bounds : { width: bounds.width, height: bounds.height };

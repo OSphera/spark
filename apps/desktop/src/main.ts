@@ -1,10 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BaseWindow, dialog, ipcMain, Menu } from "electron";
 import path from "node:path";
 import type { AddSiteOutcome } from "./add-site-bridge.ts";
 import { AddSiteWindow } from "./add-site-window.ts";
 import { AppBadge } from "./app-badge.ts";
+import { AppSettings, windowsModeOf } from "./app-settings.ts";
 import { registerPagesScheme } from "./app-pages.ts";
 import { applicationMenu } from "./menu.ts";
+import { OneWindow } from "./one-window.ts";
 import { siteAddressOf } from "./site-address.ts";
 import { countOf, notificationOf, NOTIFY, SET_BADGE } from "./site-bridge.ts";
 import { checkSite } from "./site-check.ts";
@@ -14,6 +16,7 @@ import { forgetSession, stillForgetting } from "./site-session.ts";
 import { isShowing, SiteWindows } from "./site-window.ts";
 import { Sites, type Site } from "./sites.ts";
 import { AppTray } from "./tray.ts";
+import { windowForEach, type Windows } from "./windows.ts";
 
 // Ember's desktop app: a window for each Ember site added to it, opening the site's own Ember, as a
 // browser tab would, with what a tab can't have: a place in the Dock or taskbar, its notifications and
@@ -34,8 +37,11 @@ else app.quit();
 
 function start(): void {
   const sites = new Sites(path.join(app.getPath("userData"), "sites.json"));
-  const windows = new SiteWindows(sites);
   const addSiteWindow = new AddSiteWindow(addSite);
+  // Spark: every site in one window, a tab each, or each in a window of its own, as the person chose in View.
+  const settings = new AppSettings(path.join(app.getPath("userData"), "settings.json"));
+  const oneWindow = windowsModeOf(settings.get().windows, process.env.SPARK_DESKTOP_WINDOWS, sites.list().length > 0) === "one";
+  const windows: Windows = oneWindow ? new OneWindow(sites, settings, { addSite: () => addSiteWindow.show() }) : windowForEach(new SiteWindows(sites));
   const notifications = new SiteNotifications((id, path) => {
     const site = sites.find(id);
     if (site) windows.show(site, path);
@@ -51,7 +57,10 @@ function start(): void {
   });
   ipcMain.on(SET_BADGE, (event, value: unknown) => {
     const [site, count] = [windows.siteOfSender(event), countOf(value)];
-    if (site && count !== null) badge.count(event.sender, site.id, count);
+    if (site && count !== null) {
+      badge.count(event.sender, site.id, count);
+      windows.count(event.sender, site.id, count);
+    }
   });
 
   /** Adds the site at the address typed, unless it's been added already, and opens its window. */
@@ -105,16 +114,24 @@ function start(): void {
 
   /** Brings the app to the front: the window in front last, where any's showing, or else the window of the site that was. */
   function showApp(): void {
-    const focused = BrowserWindow.getFocusedWindow();
-    const window = focused !== null && isShowing(focused) ? focused : BrowserWindow.getAllWindows().find(isShowing);
+    // Spark: BaseWindow's, which the one window is, as every BrowserWindow is too.
+    const focused = BaseWindow.getFocusedWindow();
+    const window = focused !== null && isShowing(focused) ? focused : BaseWindow.getAllWindows().find(isShowing);
     if (window === undefined) return showSite(windows.lastShown() ?? sites.list()[0]);
     if (window.isMinimized()) window.restore();
     window.focus();
   }
 
+  /** Spark: keeps the choice of one window or a window each, and starts the app again to show its sites that way. */
+  function setOneWindow(one: boolean): void {
+    settings.update({ windows: one ? "one" : "each" });
+    app.relaunch();
+    app.quit();
+  }
+
   const showMenu = () => {
-    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site) };
-    Menu.setApplicationMenu(applicationMenu(sites.list(), windows.siteOf(BrowserWindow.getFocusedWindow()), actions));
+    const actions = { addSite: () => addSiteWindow.show(), showSite: (site: Site) => windows.show(site), removeSite: (site: Site) => void removeSite(site), oneWindow, setOneWindow, page: oneWindow ? () => windows.page() : undefined };
+    Menu.setApplicationMenu(applicationMenu(sites.list(), windows.shown(), actions));
   };
   sites.onChange(showMenu);
   windows.onChange(showMenu);
