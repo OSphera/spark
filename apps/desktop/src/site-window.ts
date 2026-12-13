@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, nativeTheme, screen, shell, type BaseWindow, type IpcMainEvent, type WebContents } from "electron";
+import { BaseWindow, BrowserWindow, dialog, nativeTheme, screen, shell, WebContentsView, type IpcMainEvent, type WebContents } from "electron";
 import path from "node:path";
 import { pageAddress } from "./app-pages.ts";
 import { contextMenuOf } from "./context-menu.ts";
@@ -306,12 +306,19 @@ export class SiteWindows {
   }
 }
 
+/** The window hosting `contents`: its BrowserWindow, or a BaseWindow holding a WebContentsView for it. */
+function windowOf(contents: WebContents): BaseWindow | null {
+  const browser = BrowserWindow.fromWebContents(contents);
+  if (browser !== null) return browser;
+  return BaseWindow.getAllWindows().find((w) => w.contentView.children.some((child) => child instanceof WebContentsView && child.webContents === contents)) ?? null;
+}
+
 /**
  * Asks whether to leave a page that has changes it hasn't saved, as a browser does, since Electron would
  * otherwise keep it open without a word.
  */
 function askToLeave(contents: WebContents): boolean {
-  const window = BrowserWindow.fromWebContents(contents);
+  const window = windowOf(contents);
   // A site's window that's out of sight, as the app quits, shows the page it asks about.
   if (window && !isShowing(window)) window.show();
   const options = {

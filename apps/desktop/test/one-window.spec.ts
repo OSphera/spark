@@ -315,3 +315,48 @@ test("offers the choice of one window or a window for each site, kept for the ne
   expect((await oneWindow(app)).count).toBe(0);
   expect(await view()).toContainEqual({ label: "One Window for All Sites", checked: false });
 });
+
+test("shows a hidden window with parented dialog on beforeunload, and still relaunches when choosing Leave on View mode switch", async ({ app }) => {
+  const { fernwood, atFernwood } = await addBoth(app);
+  await (await stripOf(app)).getByRole("tab", { name: "Fernwood" }).click();
+  await expect.poll(() => inSight(app, fernwood)).toEqual([true]);
+  await atFernwood.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
+  await atFernwood.getByRole("heading").click();
+
+  // Hide the one window (like closing it on macOS), then trigger View > One Window switch.
+  await app.electron.evaluate(({ BaseWindow, BrowserWindow }) => BaseWindow.getAllWindows().find((w) => !(w instanceof BrowserWindow))!.hide());
+  expect(await oneWindow(app)).toMatchObject({ count: 1, showing: false });
+
+  // Spy on dialog.showMessageBoxSync to verify parent BaseWindow and return "Stay" first.
+  const folder = await app.electron.evaluate(({ app }) => app.getPath("userData"));
+  const relaunchedFile = path.join(folder, "relaunched");
+  await app.electron.evaluate(({ dialog, app }, marker) => {
+    const nodeFs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+    (globalThis as Record<string, unknown>).__relaunchCount = 0;
+    (globalThis as Record<string, unknown>).__dialogHadParent = false;
+    (globalThis as Record<string, unknown>).__nextAnswer = 1; // Stay
+    app.relaunch = () => {
+      (globalThis as Record<string, unknown>).__relaunchCount = Number((globalThis as Record<string, unknown>).__relaunchCount) + 1;
+      nodeFs.writeFileSync(marker, "1");
+    };
+    dialog.showMessageBoxSync = ((first: unknown, second?: unknown) => {
+      (globalThis as Record<string, unknown>).__dialogHadParent = second !== undefined && first !== null;
+      return Number((globalThis as Record<string, unknown>).__nextAnswer);
+    }) as typeof dialog.showMessageBoxSync;
+  }, relaunchedFile);
+
+  await app.clickMenu("View", "One Window for All Sites");
+  await expect.poll(() => oneWindow(app)).toMatchObject({ count: 1, showing: true });
+  expect(await app.electron.evaluate(() => (globalThis as Record<string, unknown>).__dialogHadParent)).toBe(true);
+  expect(await app.electron.evaluate(() => (globalThis as Record<string, unknown>).__relaunchCount)).toBe(0);
+  expect(fs.existsSync(relaunchedFile)).toBe(false);
+
+  // Now choose Leave on View mode switch again: relaunch must fire on will-quit.
+  await app.electron.evaluate(() => {
+    (globalThis as Record<string, unknown>).__nextAnswer = 0; // Leave
+  });
+  const quit = app.electron.waitForEvent("close");
+  await app.clickMenu("View", "One Window for All Sites").catch(() => {});
+  await quit;
+  expect(fs.existsSync(relaunchedFile)).toBe(true);
+});
