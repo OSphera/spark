@@ -54,17 +54,18 @@ export function serviceAt(services: readonly SiteService[], url: string): (SiteS
 
 /**
  * Asks the site at `site`, an origin, what its services are, through `session`, the site's own, whose
- * sign-in the site knows the person by. None, where the site doesn't say, the person isn't signed in, or
- * the answer isn't one: the site isn't followed elsewhere for it, and however much it sends, the app reads
- * no more than `MOST_BYTES` of it.
+ * sign-in the site knows the person by, waiting no longer than `patience` for its answer. None, where
+ * the site doesn't say, the person isn't signed in, or the answer isn't one; null, where the site
+ * couldn't be asked or didn't answer in time, which says nothing of what it lists. The site isn't
+ * followed elsewhere for it, and however much it sends, the app reads no more than `MOST_BYTES` of it.
  */
-export async function fetchServices(session: Session, site: string): Promise<SiteService[]> {
+export async function fetchServices(session: Session, site: string, patience = PATIENCE_MS): Promise<SiteService[] | null> {
   try {
     const response = await session.fetch(new URL("/api/sidebar", site).href, {
       headers: { Accept: "application/json" },
       credentials: "include",
       redirect: "error",
-      signal: AbortSignal.timeout(PATIENCE_MS),
+      signal: AbortSignal.timeout(patience),
     });
     if (!response.ok || response.body === null) return [];
     const chunks: Uint8Array[] = [];
@@ -76,6 +77,6 @@ export async function fetchServices(session: Session, site: string): Promise<Sit
     }
     return servicesOf(JSON.parse(Buffer.concat(chunks).toString()) as unknown, site);
   } catch {
-    return [];
+    return null;
   }
 }

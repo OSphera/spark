@@ -296,3 +296,28 @@ test("asks about a site's own page with changes it hasn't saved over that page, 
   await app.electron.evaluate(({ app }) => app.quit()).catch(() => {});
   await closed;
 });
+
+test("opens a site's first service in the window, listed since its page loaded, with no move of the page in between", async ({ app }) => {
+  const [fernwood, calendar] = [await fakeEmber("Fernwood"), await fakeService("Calendar")];
+  const addSite = await app.electron.firstWindow();
+  await addSite.getByLabel("Site address").fill(fernwood.origin);
+  await addSite.getByRole("button", { name: "Add site" }).click();
+  const atFernwood = await pageAt(app, fernwood.origin);
+  await atFernwood.goto(`${fernwood.origin}/sign-in`);
+  await expect(atFernwood.getByRole("heading")).toHaveText("Signed in at Fernwood");
+  // The site says it has none, as one does until its administrator lists the first.
+  await asked(fernwood);
+  const questions = await keepQuestions(app, "Open Here");
+  // Long enough after for the site to have listed one since, which its page shows without loading again.
+  await atFernwood.waitForTimeout(3_200);
+  fernwood.services = [{ label: "Calendar", href: `${calendar.origin}/`, status: "ready" }];
+  await atFernwood.evaluate((href) => {
+    const link = Object.assign(document.createElement("a"), { href, target: "_blank", rel: "noopener noreferrer", textContent: "Calendar" });
+    document.body.append(link);
+  }, `${calendar.origin}/`);
+
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect((await pageAt(app, calendar.origin)).getByRole("heading")).toHaveText("Signed out at Calendar");
+  expect(await questions()).toEqual([`Open ${new URL(calendar.origin).host} inside Spark?`]);
+  expect(await app.openedOutside()).toEqual([]);
+});
