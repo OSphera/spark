@@ -16,6 +16,10 @@ It checks that a Spark answers there, over HTTPS (or plain HTTP on your own comp
 adds more, lists them with ⌘1 to ⌘9 (Ctrl on Windows and Linux) to bring each to the front, and
 removes the one in front, which forgets its address and your sign-in there.
 
+- Every site shows in one window, with a tab for each across its top, where you move among them; each
+  tab counts what its site has unread, and **+** adds a site. **View > One Window for All Sites** chooses
+  between that and a window for each site, starting the app again to change over. A new install starts
+  with one window; if you had sites before there was the choice, they keep their windows until you choose.
 - Each site keeps its sign-in, storage and permissions apart from every other site's, as a browser
   profile would.
 - Closing a site's window puts it out of sight, still running, so its notifications keep coming until
@@ -80,7 +84,9 @@ sites in a folder of its own. On Linux it needs a display: run it under `xvfb-ru
 or later let Electron's sandbox start with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
 
 The code is in `src/`: `main.ts` starts the app, `site-window.ts` opens each site's window and keeps it
-to the site (with `navigation.ts`), `site-session.ts` keeps each site's session and what it may use
+to the site (with `navigation.ts`), `one-window.ts` holds every site's page in one window instead, under
+the strip of tabs in `pages/tab-strip.*` (the two ways answer to `windows.ts`, and `app-settings.ts`
+keeps which was chosen), `site-session.ts` keeps each site's session and what it may use
 (`permissions.ts`), `site-check.ts` checks an address is a Spark, and `pages/` holds the app's own
 pages, Add Site and the page a window shows when its site doesn't answer. A site's pages hand the app
 what Spark's workspace socket says a push would show, since no push service reaches Electron, and how
