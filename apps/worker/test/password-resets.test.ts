@@ -237,8 +237,8 @@ describe("Reset a forgotten password with an emailed code", () => {
       expect(email).toEqual({
         from: { name: "Ember", email: "ember@example.com" },
         to: "ada@example.com",
-        subject: "Reset your password at Ember",
-        text: `Someone asked to reset the password for this email address at Ember.\n\nYour code: ${code}\n\nEnter it within ${PASSWORD_RESET_CODE_MINUTES} minutes, with a new password, where you asked for it. Don't give it to anyone.\n\nIf you didn't ask, you can ignore this email: your password stays as it is.\n`,
+        subject: "Reset your password at Spark",
+        text: `Someone asked to reset the password for this email address at Spark.\n\nYour code: ${code}\n\nEnter it within ${PASSWORD_RESET_CODE_MINUTES} minutes, with a new password, where you asked for it. Don't give it to anyone.\n\nIf you didn't ask, you can ignore this email: your password stays as it is.\n`,
         html: expect.stringContaining(`>${code}</strong>`) as unknown,
       });
 
@@ -340,7 +340,7 @@ describe("Reset a forgotten password with an emailed code", () => {
         // The Worker tells the Workspace the address once it has answered, without waiting for it.
         await workspace.told(1);
       });
-      expect(joining).toMatchObject([{ subject: "You already have an account at Ember" }]);
+      expect(joining).toMatchObject([{ subject: "You already have an account at Spark" }]);
 
       const sent: EmailMessageBuilder[] = [];
       for (let n = 1; n <= EMAILS_PER_ADDRESS; n++) sent.push(...(await asked("ada@example.com")));

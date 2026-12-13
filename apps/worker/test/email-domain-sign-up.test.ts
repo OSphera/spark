@@ -250,7 +250,7 @@ describe("Join with an email domain", () => {
       const response = await change(administrator, { name: "Renamed", emailDomains });
       expect(response.status).toBe(422);
       expect(await response.json()).toEqual({ error: EMAIL_DOMAINS_REFUSED });
-      expect((await bootstrap()).account.name).toBe("Ember");
+      expect((await bootstrap()).account.name).toBe("Spark");
     });
 
     it("is for administrators to change", async () => {
@@ -298,9 +298,9 @@ describe("Join with an email domain", () => {
       expect(email).toEqual({
         from: { name: "Ember", email: "ember@example.com" },
         to: "Hal@Example.org",
-        subject: "Your link to join Ember",
-        text: `Someone asked to join Ember with this email address.\n\nJoin here: ${link}\n\nThe link works once, for an hour, and joins with Hal@Example.org. If you didn't ask for it, you can ignore this email: nobody joins without the link.\n`,
-        html: expect.stringContaining(`<a href="${link}">Join Ember</a>`) as unknown,
+        subject: "Your link to join Spark",
+        text: `Someone asked to join Spark with this email address.\n\nJoin here: ${link}\n\nThe link works once, for an hour, and joins with Hal@Example.org. If you didn't ask for it, you can ignore this email: nobody joins without the link.\n`,
+        html: expect.stringContaining(`<a href="${link}">Join Spark</a>`) as unknown,
       });
 
       // Only the secret's digest is kept, with the address as given.
@@ -313,7 +313,7 @@ describe("Join with an email domain", () => {
     it("answers the same for an address with an account, whatever its case, emailing it where to sign in instead", async () => {
       await setUpEmailDomain(["example.com"]);
       const [email] = await asked("ADA@example.com");
-      expect(email).toMatchObject({ to: "ADA@example.com", subject: "You already have an account at Ember" });
+      expect(email).toMatchObject({ to: "ADA@example.com", subject: "You already have an account at Spark" });
       expect(linkIn(email!)).toBe(`${origin}/session/new?email_address=ADA%40example.com`);
       expect(await count("email_links")).toBe(0);
     });

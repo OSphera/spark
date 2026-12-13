@@ -167,12 +167,12 @@ describe("Invite people by email", () => {
     expect(toGrace).toEqual({
       from: { name: "Ember", email: "ember@example.com" },
       to: "grace@example.com",
-      subject: "Ada Lovelace invited you to Ember",
-      text: `Ada Lovelace invited you to join Ember.\n\nJoin here: ${linkIn(toGrace!)}\n\nThe link works once, for 7 days, and joins with grace@example.com. If you weren't expecting this, you can ignore it.\n`,
-      html: expect.stringContaining(`<a href="${linkIn(toGrace!)}">Join Ember</a>`) as unknown,
+      subject: "Ada Lovelace invited you to Spark",
+      text: `Ada Lovelace invited you to join Spark.\n\nJoin here: ${linkIn(toGrace!)}\n\nThe link works once, for 7 days, and joins with grace@example.com. If you weren't expecting this, you can ignore it.\n`,
+      html: expect.stringContaining(`<a href="${linkIn(toGrace!)}">Join Spark</a>`) as unknown,
     });
     expect(linkIn(toGrace!)).toMatch(new RegExp(`^${origin}/join/invitation#token=[\\w-]{43}$`));
-    expect(toHal).toMatchObject({ to: "Hal@Example.com", subject: "Ada Lovelace invited you to Ember" });
+    expect(toHal).toMatchObject({ to: "Hal@Example.com", subject: "Ada Lovelace invited you to Spark" });
     expect(linkIn(toHal!)).not.toBe(linkIn(toGrace!));
 
     // Each link works for its own address, and only its digest is kept.
@@ -312,9 +312,9 @@ describe("Invite people by email", () => {
       ["grace@example.com", "hal@example.com", "linus@example.com"].map((to) => ({
         from: '"Acme, Inc." <chat@acme.example>',
         to: [to],
-        subject: "Ada Lovelace invited you to Ember",
+        subject: "Ada Lovelace invited you to Spark",
         text: expect.stringContaining(`and joins with ${to}.`) as unknown,
-        html: expect.stringContaining("Join Ember</a>") as unknown,
+        html: expect.stringContaining("Join Spark</a>") as unknown,
       })),
     );
 

@@ -130,7 +130,7 @@ export function Rail({ me, workspaceName, version, current, activity, newRelease
     >
       <PageLink
         href="/"
-        aria-label="Ember home"
+        aria-label="Spark home"
         title={workspaceName}
         aria-current={marked === "home" ? "page" : undefined}
         className="mb-1 flex size-14 shrink-0 items-center justify-center rounded-[10px]"

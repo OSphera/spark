@@ -48,7 +48,7 @@ const keyIdField = () => screen.getByRole("textbox", { name: "TURN Token ID" });
 const apiTokenField = () => screen.getByRole("textbox", { name: "API Token" });
 const dashboardButton = () => screen.getByRole("link", { name: "Open Cloudflare's dashboard" });
 /** What the line under the token says of it while there's nothing else to say. */
-const TOKEN_KEPT = "Ember keeps it encrypted.";
+const TOKEN_KEPT = "Spark keeps it encrypted.";
 
 /** Types the TURN key, as given, and saves it. */
 async function giveKey(user: ReturnType<typeof userEvent.setup>, key: { keyId: string; apiToken: string } = KEY) {

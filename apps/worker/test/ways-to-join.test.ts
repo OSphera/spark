@@ -61,7 +61,7 @@ async function setUpOpen(): Promise<Session & { general: NewWorkspace["room"] }>
 
 /** The workspace as pages show a new one, but for `changes`. */
 const account = (changes: Partial<Account> = {}): Account => ({
-  name: "Ember",
+  name: "Spark",
   tagline: "",
   hideTranslationButtons: true,
   customStyles: "",

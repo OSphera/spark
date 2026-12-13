@@ -45,7 +45,7 @@ const appIdField = () => screen.getByRole("textbox", { name: "App ID" });
 const appSecretField = () => screen.getByRole("textbox", { name: "App Secret" });
 const dashboardButton = () => screen.getByRole("link", { name: "Open Cloudflare's dashboard" });
 /** What the line under the secret says of it while there's nothing else to say. */
-const SECRET_KEPT = "Ember keeps it encrypted.";
+const SECRET_KEPT = "Spark keeps it encrypted.";
 
 /** Types the app's keys, as given, and saves them. */
 async function giveKeys(user: ReturnType<typeof userEvent.setup>, app: { appId: string; appSecret: string } = APP) {
