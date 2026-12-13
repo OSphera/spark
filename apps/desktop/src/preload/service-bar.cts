@@ -16,7 +16,7 @@ const bridge: ServiceBarBridge = {
     electron.ipcRenderer.send(READY);
   },
   back: () => electron.ipcRenderer.send(BACK),
-  open: (index) => electron.ipcRenderer.send(OPEN, index),
+  open: (index, label) => electron.ipcRenderer.send(OPEN, index, label),
   openOutside: () => electron.ipcRenderer.send(OUTSIDE),
 };
 

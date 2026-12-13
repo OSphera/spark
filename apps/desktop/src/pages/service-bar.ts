@@ -37,7 +37,7 @@ function serviceOf({ label, ready, showing }: BarService, index: number): HTMLEl
   name.textContent = label;
   service.append(name);
   if (ready) {
-    service.addEventListener("click", () => window.sparkServices.open(index));
+    service.addEventListener("click", () => window.sparkServices.open(index, label));
     return service;
   }
   // One that's coming soon says so, and opens nothing.

@@ -250,7 +250,7 @@ export class SiteWindows {
       this.#opened.set(opened, id);
       opened.on("focus", () => this.#inFront(opened, id));
       opened.once("closed", () => this.#opened.delete(opened));
-      this.#keepToSite(opened.webContents, id, stay, inside);
+      this.#keepToSite(opened.webContents, id, stay);
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.on("will-prevent-unload", (event) => {

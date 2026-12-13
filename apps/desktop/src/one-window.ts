@@ -1,4 +1,4 @@
-import { app, BaseWindow, BrowserWindow, ipcMain, nativeTheme, session, shell, WebContentsView, type IpcMainEvent, type Session, type WebContents } from "electron";
+import { app, BaseWindow, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, WebContentsView, type IpcMainEvent, type Session, type WebContents } from "electron";
 import path from "node:path";
 import type { AppSettings } from "./app-settings.ts";
 import { pageAddress, servePages } from "./app-pages.ts";
@@ -8,7 +8,7 @@ import { BACK, OPEN as OPEN_SERVICE, OUTSIDE, READY as BAR_READY, SERVICES, type
 import { checkSite } from "./site-check.ts";
 import { fetchFollowing } from "./site-fetch.ts";
 import { fetchServices, serviceAt, type SiteService } from "./site-services.ts";
-import { sessionOf } from "./site-session.ts";
+import { servicesPartitionOf, sessionOf } from "./site-session.ts";
 import { FIRST_SIZE, hide, isShowing, onScreen, openPage, PAGES, SiteWindows, SMALLEST, windowTitleOf } from "./site-window.ts";
 import type { Site, Sites } from "./sites.ts";
 import { ADD, initialsOf, READY, SELECT, TABS, tileColourOf, type Tabs } from "./tab-strip-bridge.ts";
@@ -30,6 +30,8 @@ const BAR_PRELOAD = path.join(import.meta.dirname, "preload", "service-bar.cjs")
 const BAR_HEIGHT = 34;
 /** How long the app goes on what a site last said its services are before it asks again. */
 const SERVICES_KEPT_MS = 30_000;
+/** How often a service's page may open something outside the app: this many times within this long. */
+const OPENED_OUTSIDE = { most: 5, within: 10_000 };
 /** How long it goes on a site's having none, as a site says of someone who hasn't signed in yet. */
 const NO_SERVICES_KEPT_MS = 2_000;
 /** Where a Mac's window buttons sit over the strip. */
@@ -112,10 +114,11 @@ export class OneWindow implements Windows {
     ipcMain.on(BACK, (event) => {
       if (this.#isBar(event) && this.#selected !== null) this.#leaveService(this.#selected);
     });
-    ipcMain.on(OPEN_SERVICE, (event, index: unknown) => {
+    ipcMain.on(OPEN_SERVICE, (event, index: unknown, label: unknown) => {
       if (!this.#isBar(event) || this.#selected === null || typeof index !== "number") return;
+      // The one the bar drew there, unless the site has changed its list since.
       const service = this.#services.get(this.#selected)?.[index];
-      if (service?.href) this.#showService(this.#selected, service.href);
+      if (service?.href && service.label === label) void this.#askToShowService(this.#selected, service.href);
     });
     ipcMain.on(OUTSIDE, (event) => {
       const showing = this.#isBar(event) && this.#selected !== null ? URL.parse(this.#servicePages.get(this.#selected)?.webContents.getURL() ?? "") : null;
@@ -146,13 +149,18 @@ export class OneWindow implements Windows {
   async close(id: string): Promise<void> {
     this.#guard.close(id);
     const view = this.#views.get(id);
-    if (view === undefined) return;
+    if (view === undefined) {
+      // Its own page had gone already; its service's, and what the person let it show, go all the same.
+      this.#forgetTrusted(id);
+      return this.#closeService(id);
+    }
     this.#forget(id);
     this.#window?.contentView.removeChildView(view);
     // A view's page closes a moment after it's asked to, and the site's session is forgotten only once it has.
     const gone = new Promise<void>((resolve) => view.webContents.once("destroyed", () => resolve()));
     view.webContents.close();
     const servicesGone = this.#closeService(id);
+    this.#forgetTrusted(id);
     // Another site's tab shows in its place, or the window goes out of sight with its last site.
     const next = this.#sites.list().find((site) => this.#views.has(site.id));
     if (this.#selected === id) this.#select(next?.id ?? null);
@@ -161,8 +169,6 @@ export class OneWindow implements Windows {
     this.#changed();
     // Or once it's had long enough to, so a page that won't go can't keep its site's session from being forgotten.
     await Promise.race([Promise.all([gone, servicesGone]), new Promise((resolve) => setTimeout(resolve, 2_000))]);
-    // Its services' sign-ins are forgotten with its own, which the app forgets next.
-    await serviceSessionOf(id).clearData().catch(() => {});
   }
 
   siteOfSender(event: IpcMainEvent): Site | undefined {
@@ -504,17 +510,57 @@ export class OneWindow implements Windows {
     });
   }
 
-  /** Opens `url` in the window, where the page of the site with `id` asked to open it, if it's a page of one of the site's services, and says whether it has. */
+  /**
+   * Opens `url` in the window, where the page of the site with `id` asked to open it, if it's a page of one
+   * of the site's services, and says whether it has, or will once the person says so. Only for the site
+   * whose own page is the one showing, in a window that's showing: a site out of sight can't put a page
+   * in the way for when its tab is next chosen, nor one in sight swap its page while the window's away.
+   */
   #opensInside(id: string, url: string): boolean {
-    if (serviceAt(this.#services.get(id) ?? [], url) === undefined) return false;
-    this.#showService(id, url);
+    const showing = this.#window !== null && this.#window.isVisible() && !this.#window.isMinimized();
+    if (!showing || id !== this.#selected || this.#inService.has(id) || serviceAt(this.#services.get(id) ?? [], url) === undefined) return false;
+    void this.#askToShowService(id, url);
     return true;
+  }
+
+  /**
+   * Shows `url`, a page of one of the services of the site with `id`, once the person has said pages at
+   * its origin may show in the window for that site, which they're asked the first time: a site names its
+   * own services, and a page in the window has no address bar to say whose it is, only the bar's host.
+   * Asked to, it opens in their browser instead.
+   */
+  async #askToShowService(id: string, url: string): Promise<void> {
+    const [site, to] = [this.#sites.find(id), URL.parse(url)];
+    if (site === undefined || to === null || this.#window === null) return;
+    const trusted = this.#settings.get().services ?? {};
+    if (!(trusted[id] ?? []).includes(to.origin)) {
+      const { response } = await dialog.showMessageBox(this.#window, {
+        type: "question",
+        message: `Open ${to.host} inside Spark?`,
+        detail: `${site.name} lists it as one of its services. Its pages will show in this window, under a bar that names ${to.host}. Sign in there only if you know it.`,
+        buttons: ["Open Here", "Open in Browser"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response !== 0) return void shell.openExternal(to.href);
+      const now = this.#settings.get().services ?? {};
+      this.#settings.update({ services: { ...now, [id]: [...new Set([...(now[id] ?? []), to.origin])] } });
+    }
+    // The site may have gone, or stopped listing it, while the person was asked.
+    if (this.#views.has(id) && serviceAt(this.#services.get(id) ?? [], url) !== undefined) this.#showService(id, to.href);
+  }
+
+  /** Forgets which origins the person let the services of the site with `id` show at. */
+  #forgetTrusted(id: string): void {
+    const { [id]: forgotten, ...kept } = this.#settings.get().services ?? {};
+    if (forgotten !== undefined) this.#settings.update({ services: kept });
   }
 
   /** Shows `url`, a page of one of the services of the site with `id`, in place of the site's own page, under the bar. */
   #showService(id: string, url: string): void {
     const view = this.#servicePages.get(id) ?? this.#openService(id);
     if (view.webContents.getURL() !== url) void view.webContents.loadURL(url);
+    if (this.#filling === id) this.#fill(null);
     this.#inService.add(id);
     this.#arrange();
     this.#title();
@@ -539,12 +585,18 @@ export class OneWindow implements Windows {
    */
   #openService(id: string): WebContentsView {
     const window = this.#frame();
-    const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, session: serviceSessionOf(id) } });
+    // After a first dialog of its own, such as an alert, a page is offered no more of them.
+    const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, session: serviceSessionOf(id) } });
     const contents = view.webContents;
     const isService = (url: string) => serviceAt(this.#services.get(id) ?? [], url) !== undefined;
+    // What a service's page opens outside the app, no more than a few times in a while, so it can't fill the person's browser.
+    let opened: number[] = [];
     const outside = (url: string) => {
-      const to = URL.parse(url);
-      if (to !== null && ["https:", "http:", "mailto:"].includes(to.protocol)) void shell.openExternal(url);
+      const [to, now] = [URL.parse(url), Date.now()];
+      opened = opened.filter((at) => now - at < OPENED_OUTSIDE.within);
+      if (to === null || !["https:", "http:", "mailto:"].includes(to.protocol) || opened.length >= OPENED_OUTSIDE.most) return;
+      opened.push(now);
+      void shell.openExternal(url);
     };
     view.setBackgroundColor(backgroundColour());
     view.setVisible(false);
@@ -565,6 +617,8 @@ export class OneWindow implements Windows {
       return { action: "deny" };
     });
     contents.on("will-attach-webview", (event) => event.preventDefault());
+    // A service's page can't keep itself open: going back to the chat, or on to another service, leaves it without asking.
+    contents.on("will-prevent-unload", (event) => event.preventDefault());
     contents.on("context-menu", (_event, params) => contextMenuOf(contents, params)?.popup());
     contents.on("render-process-gone", (_event, { reason }) => {
       if (reason !== "clean-exit") contents.reload();
@@ -668,7 +722,9 @@ const serviceSessions = new Map<string, Session>();
 function serviceSessionOf(id: string): Session {
   let services = serviceSessions.get(id);
   if (services === undefined) {
-    services = session.fromPartition(`persist:site-${id}-services`);
+    services = session.fromPartition(servicesPartitionOf(id));
+    // Nothing is saved from a service's page: it opens in the person's browser, from the bar, for that.
+    services.on("will-download", (event) => event.preventDefault());
     services.setPermissionRequestHandler((_contents, _permission, grant) => grant(false));
     services.setPermissionCheckHandler(() => false);
     services.setDevicePermissionHandler(() => false);

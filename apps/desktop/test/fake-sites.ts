@@ -91,7 +91,7 @@ export async function fakeEmber(name: string): Promise<FakeEmber> {
             <a href="/rooms/2">Next room</a>
             <a href="https://example.com/elsewhere">Elsewhere</a>
             <a href="/files/report.txt" download>Download the report</a>
-            ${(site.services ?? []).map(({ label, href }) => (href === null ? "" : `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`)).join("")}`,
+            ${(site.services ?? []).map(({ label, href }) => (href === null ? "" : `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a> <a href="${href}">${label}, in this tab</a>`)).join("")}`,
           );
       }
     }),

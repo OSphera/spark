@@ -119,4 +119,7 @@ button:focus-visible {
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* A host too long to fit is cut from its left, keeping the end that says whose it is. */
+  direction: rtl;
+  text-align: left;
 }

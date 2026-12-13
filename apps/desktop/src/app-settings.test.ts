@@ -39,6 +39,28 @@ describe("AppSettings", () => {
   });
 });
 
+describe("AppSettings, of the origins a site's services may show at", () => {
+  let folder: string;
+  let file: string;
+
+  beforeEach(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), "spark-desktop-"));
+    file = path.join(folder, "settings.json");
+  });
+
+  afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+  it("keeps them by site, and leaves them all out where any isn't an origin", () => {
+    new AppSettings(file).update({ services: { "site-1": ["https://calendar.example.org", "http://localhost:8788"] } });
+    expect(new AppSettings(file).get().services).toEqual({ "site-1": ["https://calendar.example.org", "http://localhost:8788"] });
+
+    for (const services of [{ "site-1": ["https://calendar.example.org/events"] }, { "site-1": ["calendar.example.org"] }, { "site-1": "https://calendar.example.org" }, ["https://calendar.example.org"], "all"]) {
+      fs.writeFileSync(file, JSON.stringify({ windows: "one", services }));
+      expect(new AppSettings(file).get(), JSON.stringify(services)).toEqual({ windows: "one" });
+    }
+  });
+});
+
 describe("windowsModeOf", () => {
   it("shows the sites as the person chose, whatever else is said", () => {
     expect(windowsModeOf("each", "one", false)).toBe("each");

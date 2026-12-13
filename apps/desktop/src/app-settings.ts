@@ -14,6 +14,8 @@ export interface Settings {
   windows?: WindowsMode;
   /** Where the one window was last, to open it there again. */
   bounds?: Bounds;
+  /** The origins the person has let each site's services show at in the one window, by the site's id. */
+  services?: Record<string, string[]>;
 }
 
 /** The app's settings, kept in a JSON file in its own folder, written whole to a file beside it first, as its sites are. */
@@ -59,8 +61,13 @@ function readSettings(file: string): Settings {
     return {};
   }
   if (typeof kept !== "object" || kept === null) return {};
-  const { windows, bounds } = kept as Record<string, unknown>;
-  return { ...(isMode(windows) ? { windows } : {}), ...(isBounds(bounds) ? { bounds } : {}) };
+  const { windows, bounds, services } = kept as Record<string, unknown>;
+  return { ...(isMode(windows) ? { windows } : {}), ...(isBounds(bounds) ? { bounds } : {}), ...(isOrigins(services) ? { services } : {}) };
+}
+
+function isOrigins(value: unknown): value is Record<string, string[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((origins) => Array.isArray(origins) && origins.every((origin) => typeof origin === "string" && URL.parse(origin)?.origin === origin));
 }
 
 function isBounds(value: unknown): value is Bounds {

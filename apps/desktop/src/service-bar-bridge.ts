@@ -37,6 +37,7 @@ export interface ServiceBarBridge {
   /** Calls `draw` with what to show, now and whenever it changes. */
   onServices(draw: (bar: Bar) => void): void;
   back(): void;
-  open(index: number): void;
+  /** Asks for the service at `index` in the list, named `label`, which the app opens only if it's still the one there. */
+  open(index: number, label: string): void;
   openOutside(): void;
 }

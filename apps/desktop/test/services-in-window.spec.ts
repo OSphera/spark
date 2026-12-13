@@ -42,6 +42,23 @@ async function asked(site: FakeEmber, answered = 0): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
+/**
+ * Answers the app's questions from now on with the button labelled `button`, and returns what lists those
+ * asked since: each one's message.
+ */
+async function keepQuestions(app: App, button: string): Promise<() => Promise<string[]>> {
+  await app.electron.evaluate(({ dialog }, button) => {
+    const asked: string[] = [];
+    Object.assign(globalThis, { asked });
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const options = args.at(-1) as Electron.MessageBoxOptions;
+      asked.push(options.message);
+      return { response: Math.max(0, options.buttons?.indexOf(button) ?? 0), checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  }, button);
+  return () => app.electron.evaluate(() => (globalThis as unknown as { asked: string[] }).asked);
+}
+
 /** What shows in the one window: whether each of the pages at `origins` is in sight. */
 const inSight = (app: App, ...origins: string[]) =>
   app.electron.evaluate(({ BaseWindow, BrowserWindow }, origins) => {
@@ -61,10 +78,18 @@ async function bar(app: App): Promise<{ services: { label: string | null; showin
 test("opens a site's service in the window, in place of the site's page, under a bar that names its host and goes back", async ({ app }) => {
   const { fernwood, calendar, atFernwood } = await addWithServices(app);
 
-  await atFernwood.getByRole("link", { name: "Calendar" }).click();
+  // The first time, the person is asked whether pages there may show in the window, and may have their browser open it instead.
+  const questions = await keepQuestions(app, "Open in Browser");
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`]);
+  expect(await questions()).toEqual([`Open ${new URL(calendar.origin).host} inside Spark?`]);
+  expect(app.electron.windows().some((page) => page.url().startsWith(calendar.origin))).toBe(false);
+
+  await keepQuestions(app, "Open Here");
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
   const atCalendar = await pageAt(app, calendar.origin);
   await expect(atCalendar.getByRole("heading")).toHaveText("Signed out at Calendar");
-  expect(await app.openedOutside()).toEqual([]);
+  expect(await app.openedOutside()).toEqual([`${calendar.origin}/`]);
   // The site's own page is out of sight, and told so, as Spark asks to tell whether someone's reading it.
   await expect.poll(() => inSight(app, fernwood.origin, calendar.origin, BAR)).toEqual([false, true, true]);
   await expect.poll(() => bar(app)).toEqual({
@@ -80,7 +105,7 @@ test("opens a site's service in the window, in place of the site's page, under a
   await atCalendar.getByRole("link", { name: "Next event" }).click();
   await expect(atCalendar.getByRole("heading")).toHaveText("Signed out at Calendar, /events/2");
   await atCalendar.getByRole("link", { name: "Elsewhere" }).click({ noWaitAfter: true });
-  await expect.poll(() => app.openedOutside()).toEqual(["https://example.com/elsewhere"]);
+  await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`, "https://example.com/elsewhere"]);
   expect(atCalendar.url()).toBe(`${calendar.origin}/events/2`);
 
   // One that's coming soon opens nothing.
@@ -89,25 +114,64 @@ test("opens a site's service in the window, in place of the site's page, under a
 
   await (await pageAt(app, BAR)).getByRole("button", { name: "Back to Fernwood" }).click();
   await expect.poll(() => inSight(app, fernwood.origin, calendar.origin, BAR)).toEqual([true, false, false]);
-  // The service's page is kept as it was, and shows again from the site's link to it, at the page the link names.
-  await atFernwood.getByRole("link", { name: "Calendar" }).click();
+  // The service's page is kept as it was, and shows again from the site's link to it, one that opens in the
+  // same tab this time, at the page the link names, without the person being asked again.
+  const noMore = await keepQuestions(app, "Open in Browser");
+  await atFernwood.getByRole("link", { name: "Calendar, in this tab" }).click({ noWaitAfter: true });
   await expect.poll(() => inSight(app, fernwood.origin, calendar.origin)).toEqual([false, true]);
+  await expect(atCalendar.getByRole("heading")).toHaveText("Signed out at Calendar");
+  expect(await noMore()).toEqual([]);
+  expect(atFernwood.url()).toBe(`${fernwood.origin}/`);
+
+  // The bar's own list opens a service too, and its page that tries to keep itself open is left all the same.
+  await atCalendar.getByRole("link", { name: "Next event" }).click();
+  await atCalendar.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
+  await atCalendar.getByRole("heading").click();
+  await (await pageAt(app, BAR)).getByRole("tab", { name: "Calendar" }).click();
   await expect(atCalendar.getByRole("heading")).toHaveText("Signed out at Calendar");
 
   await (await pageAt(app, BAR)).getByRole("button", { name: "Open in browser" }).click();
-  await expect.poll(() => app.openedOutside()).toEqual(["https://example.com/elsewhere", `${calendar.origin}/`]);
+  await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`, "https://example.com/elsewhere", `${calendar.origin}/`]);
+});
+
+test("opens a service only for the site whose page is showing, and not for a window its page opened", async ({ app }) => {
+  const { fernwood, calendar, atFernwood } = await addWithServices(app);
+  await keepQuestions(app, "Open Here");
+  const birchwood = await fakeEmber("Birchwood");
+  await app.clickMenu("Sites", "Add Site…");
+  const addSite = await pageAt(app, "ember-app://pages/add-site.html");
+  await addSite.getByLabel("Site address").fill(birchwood.origin);
+  await addSite.getByRole("button", { name: "Add site" }).click();
+  await pageAt(app, birchwood.origin);
+  await expect.poll(() => inSight(app, fernwood.origin, birchwood.origin)).toEqual([false, true]);
+
+  // Fernwood's page, out of sight, sends itself to its service: it opens in the browser, as before there were services, and nothing waits under Fernwood's tab.
+  await atFernwood.evaluate((href) => void (location.href = href), `${calendar.origin}/`);
+  await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`]);
+  await app.clickMenu("Sites", "Fernwood");
+  await expect.poll(() => inSight(app, fernwood.origin, calendar.origin)).toEqual([true, false]);
+  expect(app.electron.windows().some((page) => page.url().startsWith(calendar.origin))).toBe(false);
+
+  // A window Fernwood's page opened is a window of its own, whose links to a service open in the browser too.
+  const [opened] = await Promise.all([app.electron.waitForEvent("window"), atFernwood.evaluate(() => void window.open("/rooms/3"))]);
+  await opened.waitForLoadState("domcontentloaded");
+  await opened.getByRole("link", { name: "Calendar", exact: true }).click();
+  await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`, `${calendar.origin}/`]);
+  await expect.poll(() => inSight(app, fernwood.origin, calendar.origin)).toEqual([true, false]);
 });
 
 test("gives a service's page none of what a site's own has, and a sign-in of its own that lasts", async ({ app }) => {
   const { fernwood, calendar, atFernwood } = await addWithServices(app);
-  await atFernwood.getByRole("link", { name: "Calendar" }).click();
+  await keepQuestions(app, "Open Here");
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
   const atCalendar = await pageAt(app, calendar.origin);
 
   expect(await atCalendar.evaluate(() => [typeof (window as { emberDesktop?: unknown }).emberDesktop, typeof (window as { sparkTabs?: unknown }).sparkTabs, typeof (window as { sparkServices?: unknown }).sparkServices])).toEqual(["undefined", "undefined", "undefined"]);
   const given = await app.electron.evaluate(({ webContents }, origins) => {
     const [service, site] = origins.map((origin) => webContents.getAllWebContents().find((contents) => contents.getURL().startsWith(origin))!);
     const { sandbox, contextIsolation, nodeIntegration, preload } = (service as unknown as { getLastWebPreferences(): Electron.WebPreferences }).getLastWebPreferences();
-    return { sandbox, contextIsolation, nodeIntegration, preload: preload ?? null, ownSession: service!.session !== site!.session, kept: service!.session.isPersistent() };
+    const others = webContents.getAllWebContents().filter((contents) => contents !== service);
+    return { sandbox, contextIsolation, nodeIntegration, preload: preload ?? null, ownSession: service!.session !== site!.session && others.every((contents) => contents.session !== service!.session), kept: service!.session.isPersistent() };
   }, [calendar.origin, fernwood.origin]);
   expect(given).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false, preload: null, ownSession: true, kept: true });
   // It may use nothing a page must ask for, the camera and notifications among them.
@@ -121,8 +185,11 @@ test("gives a service's page none of what a site's own has, and a sign-in of its
   const again = await pageAt(app, fernwood.origin);
   await expect(again.getByRole("heading")).toHaveText("Signed in at Fernwood");
   await asked(fernwood, answered);
-  await again.getByRole("link", { name: "Calendar" }).click();
+  // What the person let show there is kept too: they aren't asked again.
+  const questions = await keepQuestions(app, "Open in Browser");
+  await again.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect((await pageAt(app, calendar.origin)).getByRole("heading")).toHaveText("Signed in at Calendar");
+  expect(await questions()).toEqual([]);
 });
 
 test("opens a link in the person's browser where the site hasn't said it's a service: signed out, or elsewhere", async ({ app }) => {
@@ -135,7 +202,7 @@ test("opens a link in the person's browser where the site hasn't said it's a ser
   await expect(atFernwood.getByRole("heading")).toHaveText("Signed out at Fernwood");
 
   // Signed out, the site tells the app of no services, whatever its page links to.
-  await atFernwood.getByRole("link", { name: "Calendar" }).click();
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`]);
   await atFernwood.getByRole("link", { name: "Elsewhere" }).click({ noWaitAfter: true });
   await expect.poll(() => app.openedOutside()).toEqual([`${calendar.origin}/`, "https://example.com/elsewhere"]);
@@ -144,11 +211,15 @@ test("opens a link in the person's browser where the site hasn't said it's a ser
 
 test("shows a site's own page again for a notification clicked, and forgets its service's sign-in as the site's removed", async ({ app }) => {
   const { fernwood, calendar, atFernwood } = await addWithServices(app);
-  await atFernwood.getByRole("link", { name: "Calendar" }).click();
+  await keepQuestions(app, "Open Here");
+  const { id } = app.sites()[0]!;
+  const cookiesKept = () => app.electron.evaluate(async ({ session }, id) => (await session.fromPartition(`persist:site-${id}-services`).cookies.get({})).length, id);
+  await atFernwood.getByRole("link", { name: "Calendar", exact: true }).click();
   const atCalendar = await pageAt(app, calendar.origin);
   await atCalendar.getByRole("link", { name: "Sign in" }).click();
   await expect(atCalendar.getByRole("heading")).toHaveText("Signed in at Calendar");
   await expect.poll(() => inSight(app, fernwood.origin, calendar.origin)).toEqual([false, true]);
+  expect(await cookiesKept()).toBe(1);
 
   await app.electron.evaluate(({ Notification }) => {
     const shown: Electron.Notification[] = [];
@@ -169,6 +240,9 @@ test("shows a site's own page again for a notification clicked, and forgets its 
   await app.clickMenu("Sites", "Remove Fernwood…");
   const addSite = await pageAt(app, "ember-app://pages/add-site.html");
   await expect.poll(() => app.electron.windows().some((page) => page.url().startsWith(calendar.origin) && !page.isClosed())).toBe(false);
+  // The removed site's services' own session keeps nothing, and nor do the app's settings of what it let show.
+  await expect.poll(() => cookiesKept()).toBe(0);
+  expect(await app.electron.evaluate(({ app }) => (process.mainModule!.require("node:fs") as typeof import("node:fs")).readFileSync(`${app.getPath("userData")}/settings.json`, "utf8"))).not.toContain(calendar.origin);
 
   await addSite.getByLabel("Site address").fill(fernwood.origin);
   await addSite.getByRole("button", { name: "Add site" }).click();
@@ -176,6 +250,6 @@ test("shows a site's own page again for a notification clicked, and forgets its 
   const answered = fernwood.sidebarAnswers;
   await again.goto(`${fernwood.origin}/sign-in`);
   await asked(fernwood, answered);
-  await again.getByRole("link", { name: "Calendar" }).click();
+  await again.getByRole("link", { name: "Calendar", exact: true }).click();
   await expect((await pageAt(app, calendar.origin)).getByRole("heading")).toHaveText("Signed out at Calendar");
 });

@@ -18,8 +18,8 @@ export interface SiteService {
 /** The most services the app takes from a site, as many as a Spark site lists, and the longest name of one. */
 const MOST = { services: 12, label: 40 };
 
-/** Characters a name can't have: control characters, and those that format text without showing. */
-const UNSEEN = /[\p{Cc}\p{Cf}]/u;
+/** Characters a name can't have: control characters, those that format text without showing, and two letters that show as blanks. */
+const UNSEEN = /[\p{Cc}\p{Cf}\u3164\u2800]/u;
 
 /** How long a site has to say what its services are, and the most of its answer the app reads. */
 const PATIENCE_MS = 10_000;
