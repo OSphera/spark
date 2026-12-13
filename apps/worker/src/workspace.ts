@@ -2887,11 +2887,13 @@ export class Workspace extends DurableObject<Env> {
   async sidebar(credentials: Credentials): Promise<Sidebar | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
-    const [{ rooms, favorites, sharedOrder, sections, huddles, blocks, huddleSounds, playGifs, invitationRoomId, openReports }, account, services] = await Promise.all([
+    // Spark: the rail's Services (services.ts), read alongside, on lines of their own.
+    const servicesListed = this.listedServices(credentials);
+    const [{ rooms, favorites, sharedOrder, sections, huddles, blocks, huddleSounds, playGifs, invitationRoomId, openReports }, account] = await Promise.all([
       this.store.roomsFor(user.id),
       this.joinableAccount(),
-      this.servicesStore.services(), // Spark: the rail's Services (services.ts)
     ]);
+    const services = await servicesListed;
     const invited = invitationRoomId !== null && rooms.some((room) => room.id === invitationRoomId);
     const invitation = account && invited ? { roomId: invitationRoomId, joinCode: account.joinCode } : null;
     return {
@@ -2905,7 +2907,7 @@ export class Workspace extends DurableObject<Env> {
       ...(!hearsAllHuddleSounds(huddleSounds) && { huddleSounds }),
       ...(!playGifs && { playGifs: false as const }),
       ...(openReports !== null && { openReports }),
-      ...(hasServices(services) && { services }),
+      ...(services !== null && { services }),
     };
   }
 
@@ -3864,6 +3866,18 @@ export class Workspace extends DurableObject<Env> {
 
   // Community services (services.ts, services-store.ts): links to the community's other services, which
   // the rail's Services button lists, and every signed-in member's sidebar carries.
+
+  /**
+   * The community's services as the rail lists them for whoever `credentials` signs in, or null while
+   * there are none to list, or for a guest: with signing in by just a name allowed, anyone can be one, so
+   * a list guests were given would be anyone's to read. A service that's coming soon goes without its
+   * address, which the menu doesn't link to, until it's ready.
+   */
+  private async listedServices(credentials: Credentials): Promise<CommunityServices | null> {
+    const [session, kept] = await Promise.all([this.session(credentials), this.servicesStore.services()]);
+    if (!session || session.guest || !hasServices(kept)) return null;
+    return { ...kept, services: kept.services.map((service) => (service.status === "soon" ? { ...service, href: null } : service)) };
+  }
 
   /** The community's services, as Community settings edit them, invitation and all: "forbidden" unless `credentials` signs in an administrator, or null without a valid session. */
   async communityServices(credentials: Credentials): Promise<CommunityServices | "forbidden" | null> {

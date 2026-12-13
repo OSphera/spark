@@ -3,7 +3,7 @@ import { isRoomIcon, type RoomIconName } from "./index.ts";
 // Community services: links an administrator lists in Community settings to the community's other
 // services, such as a calendar, a wiki or a requests board, which members open from the rail's Services
 // button. Spark's own, kept apart from Ember's files, and off until an administrator lists one: with
-// none, the rail has no Services button. Every signed-in member is given the list with their sidebar,
+// none, the rail has no Services button. Every signed-in member, but no guest, is given the list with their sidebar,
 // and nobody signed out is, so it's never in `/api/bootstrap`.
 
 /** Whether a service is open to use now, as a link, or listed as coming soon, which isn't one. */
@@ -37,11 +37,17 @@ export const MAX_SERVICE_LABEL_LENGTH = 40;
 /** The longest a service's address, or the invitation's, can be. */
 export const MAX_SERVICE_ADDRESS_LENGTH = 500;
 
+/** The longest a host's name can be, as the domain name system has it. */
+const MAX_HOST_LENGTH = 253;
+
+/** Characters a name can't have: control characters, and those that format text without showing, as the ones that turn its direction do. */
+const UNSEEN = /[\p{Cc}\p{Cf}]/u;
+
 /** No services, as a community starts. */
 export const NO_SERVICES: CommunityServices = { services: [], invitation: null };
 
 /** What Community settings say of who sees the list. */
-export const SERVICES_SEEN_BY_EVERYONE = "Every signed-in member can see this list, so leave out the names of private groups.";
+export const SERVICES_SEEN_BY_EVERYONE = "Every signed-in member can see this list, so leave out the names of private groups. Guests who join with just a name don't see it.";
 
 /** Why an address is refused. */
 export const SERVICE_ADDRESS_REFUSED = `Addresses must start with https:// and be at most ${MAX_SERVICE_ADDRESS_LENGTH} characters, with no name or password in them`;
@@ -67,7 +73,7 @@ export function serviceAddress(value: unknown): string | null {
   // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(value) || !/^https:\/\//i.test(value) || !URL.canParse(value)) return null;
   const { protocol, hostname, username, password, href } = new URL(value);
-  if (protocol !== "https:" || !hostname || username || password) return null;
+  if (protocol !== "https:" || !hostname || hostname.length > MAX_HOST_LENGTH || username || password) return null;
   return href.length <= MAX_SERVICE_ADDRESS_LENGTH ? href : null;
 }
 
@@ -81,7 +87,7 @@ declare const URL: {
 function parseService(data: unknown): Service | string {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return "Each service must be a JSON object";
   const { label, href, status, icon } = data as Record<string, unknown>;
-  if (typeof label !== "string" || !label.trim() || label.trim().length > MAX_SERVICE_LABEL_LENGTH) return SERVICE_LABEL_REFUSED;
+  if (typeof label !== "string" || !label.trim() || label.trim().length > MAX_SERVICE_LABEL_LENGTH || UNSEEN.test(label)) return SERVICE_LABEL_REFUSED;
   if (status !== "ready" && status !== "soon") return 'Each service\'s status must be "ready" or "soon"';
   const given = href === undefined || href === null || href === "" ? null : href;
   const address = given === null ? null : serviceAddress(given);

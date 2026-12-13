@@ -80,6 +80,15 @@ describe("community services", () => {
     for (const data of [null, [], "services", { services: "Calendar" }, { services: [null] }]) expect(parseCommunityServices(data)).toBeTypeOf("string");
   });
 
+  it("refuse a name with characters that don't show, and an address whose host is longer than a host can be", () => {
+    for (const label of ["\u200b", "Wi\u200bki", "\u202eabc", "a\u0000b", "a\nb", "\u2066Wiki\u2069"]) {
+      expect(parseCommunityServices({ services: [{ label, status: "soon" }] })).toBe(SERVICE_LABEL_REFUSED);
+    }
+    expect(parseCommunityServices({ services: [{ label: "Café ☕ 2", status: "soon" }] })).toMatchObject({ services: [{ label: "Café ☕ 2" }] });
+    expect(serviceAddress(`https://${Array(8).fill("a".repeat(40)).join(".")}/`)).toBeNull();
+    expect(serviceAddress(`https://${Array(5).fill("a".repeat(40)).join(".")}/`)).not.toBeNull();
+  });
+
   it("read anything stored that isn't a good list as none", () => {
     expect(storedServices(null)).toEqual(NO_SERVICES);
     expect(storedServices("not json")).toEqual(NO_SERVICES);

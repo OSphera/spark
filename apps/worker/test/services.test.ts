@@ -81,7 +81,17 @@ describe("the community's services", () => {
     expect(after.status).toBe(200);
     expect(((await after.json()) as Sidebar).services).toEqual(KEPT);
     expect((await sidebarOf(administrator)).services).toEqual(KEPT);
-    expect((await sidebarOf(guest)).services).toEqual(KEPT);
+    // A guest, whom anyone can be where joining with just a name is allowed, isn't given them.
+    expect((await sidebarOf(guest)).services).toBeUndefined();
+  });
+
+  it("keep the address of a service that's coming soon from the sidebar, which administrators still read", async () => {
+    const administrator = await setUp();
+    const member = await join(grace);
+    const soon: CommunityServices = { services: [{ label: "Wiki", href: "https://wiki.example.com/", status: "soon", icon: null }], invitation: null };
+    expect((await put(administrator, soon)).status).toBe(200);
+    expect((await sidebarOf(member)).services).toEqual({ services: [{ label: "Wiki", href: null, status: "soon", icon: null }], invitation: null });
+    expect(await (await get(administrator)).json()).toEqual(soon);
   });
 
   it("tell every workspace socket that they've changed", async () => {
