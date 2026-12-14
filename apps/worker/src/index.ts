@@ -1475,7 +1475,7 @@ async function route(request: Request, env: Env, pathname: string): Promise<Resp
   if (pathname === SSO_LOGOUT_PATH) return ssoBackchannelLogout(request, env);
   const write = request.method !== "GET" && request.method !== "HEAD";
   // Spark (OSphera/spark#4): the AI apps that connected to Ember (Outside AI, its OAuth and MCP endpoint) and apps' client document have no routes here any more.
-  // Nor are a room's files, to whoever has the address, whatever their browser.
+  // Nor are a room's files, to the people in the room, whatever their browser.
   const file = fileAddressOf(pathname);
   if (file) return write ? notFound(request) : serveFile(request, env, file);
   const action = apiAction(request, env, pathname) ?? botAction(request, env, pathname);
