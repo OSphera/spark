@@ -851,10 +851,10 @@ export class ChatRoom extends DurableObject<Env> {
    * A page of the room's messages for the bot API: the page `cursor` names, with how many messages the
    * room has, or null when the cursor isn't one of them.
    */
-  async botPage(roomId: RoomId, cursor: PageCursor): Promise<BotPage | null> {
+  async botPage(roomId: RoomId, cursor: PageCursor, includeThreads = false): Promise<BotPage | null> {
     return this.serially(async () => {
       const store = this.storeFor(roomId);
-      const [page, total] = await Promise.all([store.pageAt(cursor, HISTORY_PAGE_SIZE), store.count()]);
+      const [page, total] = await Promise.all([store.pageAt(cursor, HISTORY_PAGE_SIZE, includeThreads), store.count(includeThreads)]);
       return page && { ...page, total };
     });
   }

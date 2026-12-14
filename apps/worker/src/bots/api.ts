@@ -543,15 +543,16 @@ async function listMessages(request: Request, env: Env, roomId: RoomId, key: str
   const url = urlOf(request);
   const thread = present(url.searchParams.get("thread"));
   if (thread !== undefined) return listThread(request, env, roomId, access, thread);
+  const includeThreads = isTruthy(url.searchParams.get("threads"));
   const cursor = { before: present(url.searchParams.get("before")), after: present(url.searchParams.get("after")) };
-  const page = await env.CHAT_ROOM.getByName(roomId).botPage(roomId, cursor);
+  const page = await env.CHAT_ROOM.getByName(roomId).botPage(roomId, cursor, includeThreads);
   if (!page) return exception(404);
 
   const origin = originFor(request, access.customDomain);
   const body = railsJson(await messagesJson(env, origin, page.messages.filter((message) => !message.deleted)));
   const etag = await etagOf(body);
   const headers = new Headers({ "X-Total-Count": String(page.total), ETag: etag, "Cache-Control": REVALIDATE });
-  const next = nextPage(page, cursor);
+  const next = nextPage(page, cursor, includeThreads);
   if (next) headers.set("Link", `<${origin}${keyless ? "/bot" : ""}/rooms/${roomId}${keyless ? "" : `/${key}`}/messages?${next}>; rel="next"`);
   if (isFresh(request, etag)) return new Response(null, { status: 304, headers });
   headers.set("Content-Type", JSON_TYPE);
@@ -585,21 +586,26 @@ async function rendered(value: unknown, status: 200 | 201): Promise<Response> {
 /** A parameter as Rails reads a `present?` one: absent when it's missing or blank. */
 const present = (value: string | null) => (value === null || value.trim() === "" ? undefined : value);
 
+/** A boolean query flag (`1` or `true`, case-insensitive). */
+const isTruthy = (value: string | null) => value === "1" || value?.toLowerCase() === "true";
+
 /**
  * Where the next page starts, as `set_pagination_headers` says: when `after` was asked for, even with
  * `before`, after the page's last message, and otherwise before its first, if the room has any there.
  */
-function nextPage({ messages, hasMore, hasNewer }: BotPage, { after }: PageCursor): string | null {
+function nextPage({ messages, hasMore, hasNewer }: BotPage, { after }: PageCursor, includeThreads = false): string | null {
   if (messages.length === 0) return null;
-  if (after !== undefined) return hasNewer ? `after=${messages.at(-1)!.id}` : null;
-  return hasMore ? `before=${messages[0]!.id}` : null;
+  const suffix = includeThreads ? "&threads=1" : "";
+  if (after !== undefined) return hasNewer ? `after=${messages.at(-1)!.id}${suffix}` : null;
+  return hasMore ? `before=${messages[0]!.id}${suffix}` : null;
 }
 
 /**
  * Messages as `messages/_message.json.jbuilder` writes them, in its order of keys, each with its writer
  * as they are now and its addresses on `origin`, Ember's address (`originFor`), a file message with
  * its file after its body, and a message an AI app sent as its creator with the app's name after them,
- * both of which Campfire leaves out.
+ * both of which Campfire leaves out. Replies include `parent_id`, and parents with replies include
+ * `thread: { count, latest_at }`.
  */
 async function messagesJson(env: Env, origin: string, messages: Message[]) {
   const writers = await peopleJson(env, origin, messages.map(({ creator }) => creator.id));
@@ -613,6 +619,8 @@ async function messagesJson(env: Env, origin: string, messages: Message[]) {
     // Nobody is ever deleted, so everyone who wrote a message is there.
     creator: writers.get(message.creator.id)!,
     ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
+    ...(message.parentId !== undefined && { parent_id: message.parentId }),
+    ...(message.thread !== undefined && { thread: { count: message.thread.count, latest_at: message.thread.latestAt } }),
     room: { id: message.roomId },
     url: permalink(origin, message),
   }));

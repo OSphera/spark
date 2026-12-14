@@ -792,8 +792,25 @@ describe("Bots read messages", () => {
     expect(messages.map(({ id }) => id)).toEqual([parent, first, second]);
     expect(messages[2]!.url).toBe(`${origin}/rooms/${general}/threads/${parent}/@${second}`);
 
-    // The room's timeline still leaves the replies out.
-    expect(((await (await readAs(bot.key, general)).json()) as ListedMessage[]).map(({ id }) => id)).toEqual([parent, after]);
+    // The room's timeline still leaves the replies out, while marking the parent's thread summary.
+    const timeline = (await (await readAs(bot.key, general)).json()) as Array<ListedMessage & { parent_id?: string; thread?: { count: number; latest_at: string } }>;
+    expect(timeline.map(({ id }) => id)).toEqual([parent, after]);
+    expect(timeline[0]!.thread).toEqual({ count: 2, latest_at: expect.any(String) });
+    expect(timeline[1]!.thread).toBeUndefined();
+    expect((messages[1] as ListedMessage & { parent_id?: string }).parent_id).toBe(parent);
+    expect((messages[0] as ListedMessage & { parent_id?: string }).parent_id).toBeUndefined();
+
+    // ?threads=1 returns the room's full activity, including thread-only replies with parent_id.
+    const full = await readAs(bot.key, general, `?after=${parent}&threads=1`);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("X-Total-Count")).toBe("4");
+    const fullMessages = (await full.json()) as Array<ListedMessage & { parent_id?: string }>;
+    expect(fullMessages.map(({ id, parent_id }) => ({ id, parent_id }))).toEqual([
+      { id: first, parent_id: parent },
+      { id: second, parent_id: parent },
+      { id: after, parent_id: undefined },
+    ]);
+
     for (const query of [`?thread=${first}`, "?thread=0nothing000000"]) {
       expect([query, (await readAs(bot.key, general, query)).status]).toEqual([query, 404]);
     }

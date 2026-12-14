@@ -328,6 +328,11 @@ export const NEWEST_MESSAGES = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room
 export const MESSAGES_BEFORE = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room = 1 AND id < ? ORDER BY id DESC LIMIT ?`;
 export const MESSAGES_AFTER = `${SELECT_MESSAGES} WHERE room_id = ? AND in_room = 1 AND id > ? ORDER BY id LIMIT ?`;
 
+/** The same pages including replies sent only to their threads, for bots following a room's full activity. */
+export const ALL_NEWEST_MESSAGES = `${SELECT_MESSAGES} WHERE room_id = ? ORDER BY id DESC LIMIT ?`;
+export const ALL_MESSAGES_BEFORE = `${SELECT_MESSAGES} WHERE room_id = ? AND id < ? ORDER BY id DESC LIMIT ?`;
+export const ALL_MESSAGES_AFTER = `${SELECT_MESSAGES} WHERE room_id = ? AND id > ? ORDER BY id LIMIT ?`;
+
 /**
  * The messages after one, oldest first, whether the timeline shows them or only their thread does, for a
  * room's export. It reads no threads' summaries, which the export leaves out, so it costs the page's rows
@@ -337,6 +342,8 @@ export const EXPORT_MESSAGES_AFTER = `SELECT messages.*, ${BOOSTS_OF_MESSAGE} AS
 
 /** How many messages the room's timeline shows, which reads every one. */
 export const COUNT_MESSAGES = `SELECT COUNT(*) AS count FROM messages WHERE room_id = ? AND in_room = 1`;
+/** How many messages the room has in total, replies sent only to threads included. */
+export const COUNT_ALL_MESSAGES = `SELECT COUNT(*) AS count FROM messages WHERE room_id = ?`;
 
 /** A thread's newest replies, and the page before one of them, as the room's pages are. */
 export const NEWEST_REPLIES = `${SELECT_MESSAGES} WHERE room_id = ? AND parent_id = ? ORDER BY id DESC LIMIT ?`;
@@ -451,7 +458,13 @@ export class MessageStore {
   }
 
   /** The newest `limit` messages older than `before` (or the newest overall), oldest first. */
-  async page(limit: number, before?: string): Promise<Page> {
+  async page(limit: number, before?: string, includeThreads = false): Promise<Page> {
+    if (includeThreads) {
+      const rows = before !== undefined
+        ? await this.db.all<MessageRow>(ALL_MESSAGES_BEFORE, this.roomId, before, limit + 1)
+        : await this.db.all<MessageRow>(ALL_NEWEST_MESSAGES, this.roomId, limit + 1);
+      return this.toPage(rows, limit);
+    }
     if (before !== undefined) return this.toPage(await this.db.all<MessageRow>(MESSAGES_BEFORE, this.roomId, before, limit + 1), limit);
     const kept = this.newest.get(limit);
     if (kept) return kept;
@@ -462,8 +475,9 @@ export class MessageStore {
   }
 
   /** The oldest `limit` messages newer than `after`, oldest first, and whether there are newer ones still. */
-  async after(limit: number, after: string): Promise<{ messages: Message[]; hasNewer: boolean }> {
-    const rows = await this.db.all<MessageRow>(MESSAGES_AFTER, this.roomId, after, limit + 1);
+  async after(limit: number, after: string, includeThreads = false): Promise<{ messages: Message[]; hasNewer: boolean }> {
+    const query = includeThreads ? ALL_MESSAGES_AFTER : MESSAGES_AFTER;
+    const rows = await this.db.all<MessageRow>(query, this.roomId, after, limit + 1);
     return { messages: await this.messagesOf(rows.slice(0, limit)), hasNewer: rows.length > limit };
   }
 
@@ -472,17 +486,17 @@ export class MessageStore {
    * with whether the room has messages older than its first and newer than its last, or null when the
    * room doesn't have the message named.
    */
-  async pageAt({ before, after }: PageCursor, limit: number): Promise<Omit<TimelinePage, "around"> | null> {
+  async pageAt({ before, after }: PageCursor, limit: number, includeThreads = false): Promise<Omit<TimelinePage, "around"> | null> {
     if (before !== undefined) {
-      const [cursor, { messages, hasMore }] = await Promise.all([this.find(before), this.page(limit, before)]);
+      const [cursor, { messages, hasMore }] = await Promise.all([this.find(before), this.page(limit, before, includeThreads)]);
       // The message named is newer than every message before it.
       return cursor && { messages, hasMore, hasNewer: messages.length > 0 };
     }
     if (after !== undefined) {
-      const [cursor, { messages, hasNewer }] = await Promise.all([this.find(after), this.after(limit, after)]);
+      const [cursor, { messages, hasNewer }] = await Promise.all([this.find(after), this.after(limit, after, includeThreads)]);
       return cursor && { messages, hasMore: messages.length > 0, hasNewer };
     }
-    return { ...(await this.page(limit)), hasNewer: false };
+    return { ...(await this.page(limit, undefined, includeThreads)), hasNewer: false };
   }
 
   /**
@@ -496,8 +510,8 @@ export class MessageStore {
   }
 
   /** How many messages the room has. */
-  async count(): Promise<number> {
-    return (await this.db.all<{ count: number }>(COUNT_MESSAGES, this.roomId))[0]!.count;
+  async count(includeThreads = false): Promise<number> {
+    return (await this.db.all<{ count: number }>(includeThreads ? COUNT_ALL_MESSAGES : COUNT_MESSAGES, this.roomId))[0]!.count;
   }
 
   /**
