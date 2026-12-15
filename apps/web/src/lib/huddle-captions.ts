@@ -2,6 +2,7 @@ import type { UserId } from "@ember/protocol";
 import type { CaptionPace } from "./huddle-caption-pace";
 import tapUrl from "./huddle-caption-tap.ts?worker&url";
 import type { CaptionWorkerOrder, CaptionWorkerReport } from "./huddle-caption-worker";
+import { TOUCHES } from "./huddle-speaker";
 import { whenShownAgain } from "./visibility";
 
 // A huddle's captions. Each tab captions its own person, and nobody else: a speech model in a worker
@@ -27,6 +28,8 @@ export const isCaptioning = (captioning: HuddleCaptioning) => captioning === "li
 export const CAPTIONS_AFTER_PAUSES = "This computer can't keep up with captions word by word, so yours will show after each pause.";
 export const CAPTIONS_BEHIND = "This computer can't keep up with captions, so yours are off.";
 export const CAPTIONS_FAILED = "Captions couldn't start. Try again in a moment.";
+/** And what the person of a tab that shows its huddle's bar is told when `name` asks everyone to be captioned. */
+export const captionsAskedBy = (name: string) => `${name} asked everyone to turn on captions. Open the huddle to turn yours on.`;
 
 /** Whether this build has what captions run on, which the build says of itself (vite.config.ts). */
 const CAPTIONS_BUILT: boolean = __CAPTIONS__;
@@ -37,6 +40,28 @@ const CAPTIONS_BUILT: boolean = __CAPTIONS__;
  */
 export const canCaption = () =>
   CAPTIONS_BUILT && typeof Worker === "function" && typeof WebAssembly === "object" && typeof AudioWorkletNode === "function" && typeof DecompressionStream === "function";
+
+/** Where a browser remembers that its person has captions on, for its next huddle to start with them. */
+const REMEMBERED = "ember:huddle-captions";
+
+/** Whether this browser's person had captions on when they last chose, which its next huddle starts with. */
+export function captionsRemembered(): boolean {
+  try {
+    return localStorage.getItem(REMEMBERED) === "on";
+  } catch {
+    return false;
+  }
+}
+
+/** Remembers in this browser whether its person has captions on, as they turn them on or off. A browser that keeps nothing forgets. */
+export function rememberCaptions(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(REMEMBERED, "on");
+    else localStorage.removeItem(REMEMBERED);
+  } catch {
+    // Their next huddle starts without them.
+  }
+}
 
 /** What a tab's captioner tells its huddle. */
 export interface CaptionerHeard {
@@ -62,8 +87,9 @@ export interface HuddleCaptioner {
 
 /**
  * Starts captioning: loads the model in a worker, numbering the phrases it hears from `first`, and
- * tells `heard` how that goes, and each caption. Its audio engine is its own, started as its person
- * clicks, which a browser lets run.
+ * tells `heard` how that goes, and each caption. Its audio engine is its own, which a browser lets run
+ * that's started as its person clicks. Started without a click, as by a huddle that begins with the
+ * captions its person had on last time, it runs once they've touched the page.
  */
 export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner {
   let stopped = false;
@@ -132,10 +158,17 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
   };
   worker.onerror = fail;
   tap.catch(fail);
-  // A phone's browser stops the engine while the page is hidden, and leaves it stopped as the page shows again.
-  const stopWatchingPage = whenShownAgain(() => {
+  const run = () => {
     if (engine.state !== "running") void engine.resume().catch(() => {});
-  });
+  };
+  // In the capture phase, which hears a click that whatever it lands on keeps to itself.
+  for (const touch of TOUCHES) document.addEventListener(touch, run, true);
+  // A phone's browser stops the engine while the page is hidden, and leaves it stopped as the page shows again.
+  const stopWatchingShown = whenShownAgain(run);
+  const stopWatchingPage = () => {
+    stopWatchingShown();
+    for (const touch of TOUCHES) document.removeEventListener(touch, run, true);
+  };
   order({ type: "start", first });
 
   return {

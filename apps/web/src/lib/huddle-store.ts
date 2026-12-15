@@ -29,6 +29,8 @@ export interface JoinedHuddle {
    * starting while the speech model loads, and then live, or at the pace the computer keeps up with.
    */
   captioning: HuddleCaptioning;
+  /** Who in the huddle has asked everyone to be captioned, while the tab offers its person to be, having heard them ask: a tab that captions already, or can't, offers nothing. */
+  captionsAsked: UserId | null;
   /** Whether the tab has a microphone to unmute. Without one its person only listens. */
   microphone: boolean;
   /** That microphone, by its device's id: empty with none, and where the browser doesn't say which it is. */
@@ -74,6 +76,10 @@ export interface HuddleControls {
   react(emoji: string): void;
   /** Captions what the tab's person says, on their own computer, for everyone in the huddle to read, or stops. */
   setCaptions(on: boolean): void;
+  /** Asks everyone else in the huddle to have their tabs caption them too, which a tab that captions its own person can. */
+  askForCaptions(): void;
+  /** Takes away the tab's offer to caption its person, which someone's asking brought, without taking it up. */
+  declineCaptions(): void;
 }
 
 /** The id the huddle opened has in the page, where Skip to main content goes while it covers the page. */
@@ -239,6 +245,12 @@ export const reactInHuddle = (emoji: string) => controls?.react(emoji);
 
 /** Captions what the tab's person says in its huddle, on their own computer, for everyone in it to read, or stops, if it's in one. */
 export const captionHuddle = (on: boolean) => controls?.setCaptions(on);
+
+/** Asks everyone else in the tab's huddle to be captioned too, if it's in one. */
+export const askHuddleForCaptions = () => controls?.askForCaptions();
+
+/** Takes away the offer to caption the tab's person that someone's asking brought, if it's in a huddle. */
+export const declineHuddleCaptions = () => controls?.declineCaptions();
 
 /**
  * Has `say` told whatever the tab's huddle has to tell its person, until the function returned is

@@ -354,6 +354,8 @@ describe("a huddle's socket", () => {
     expect(read({ type: "huddle.captions", on: true, userId: "grace" })).toEqual({ type: "huddle.captions", on: true });
     expect(read({ type: "huddle.captions", on: false })).toEqual({ type: "huddle.captions", on: false });
     for (const on of [undefined, null, "true", 1, 0]) expect(read({ type: "huddle.captions", on }), JSON.stringify(on)).toBeNull();
+    // And that its person asks the others to be captioned too, which says nothing else.
+    expect(read({ type: "huddle.captions.ask", userId: "grace" })).toEqual({ type: "huddle.captions.ask" });
 
     expect(read({ type: "huddle.caption", line: 0, text: "Ask not", userId: "grace" })).toEqual({ type: "huddle.caption", line: 0, text: "Ask not" });
     expect(read({ type: "huddle.caption", line: 7, text: "Ask not what your country can do for you.", final: true })).toEqual({ type: "huddle.caption", line: 7, text: "Ask not what your country can do for you.", final: true });

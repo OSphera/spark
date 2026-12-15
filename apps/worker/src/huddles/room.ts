@@ -123,6 +123,9 @@ const TEN_SECONDS_MS = 10_000;
  */
 export const CAPTIONS_IN_TEN_SECONDS = 60;
 
+/** How often a tab's person may ask everyone in the huddle to be captioned in a minute: everyone in it hears of each. */
+export const CAPTION_ASKS_A_MINUTE = 3;
+
 /**
  * The most people one check takes out for being unheard. The SFU is asked about each of them once for
  * every connection their tab had: five at most, and six for the two who may be sharing their screens.
@@ -452,6 +455,8 @@ export class Huddle {
   private readonly receiving = noLines();
   /** How many captions of each socket's the room has passed on in the ten seconds that started at `since`, once it has passed one on. */
   private readonly captioning = new WeakMap<WebSocket, Tally>();
+  /** How often each socket's person has asked everyone to be captioned in the minute that started at `since`, once they have. */
+  private readonly asking = new WeakMap<WebSocket, Tally>();
   /** What's been said that the huddle's thread doesn't have yet. */
   private readonly transcript: Transcript;
   /** The tracks the SFU didn't close, once read from the object's storage. */
@@ -595,6 +600,8 @@ export class Huddle {
         return this.showCaptioned(ws, frame.on);
       case "huddle.caption":
         return this.caption(ws, frame.line, frame.text, frame.final === true);
+      case "huddle.captions.ask":
+        return this.askForCaptions(ws);
     }
   }
 
@@ -769,6 +776,19 @@ export class Huddle {
     this.captioning.set(ws, captioning);
     this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
     if (final && text.trim() !== "" && messageId !== undefined) this.transcript.said(user, roomId, messageId, text.trim());
+  }
+
+  /**
+   * Tells everyone else in the huddle that `ws`'s person asks them to be captioned too, as they are:
+   * someone who isn't asks nobody. Past as often as a tab may ask in a minute, its asks go untold.
+   */
+  private askForCaptions(ws: WebSocket): void {
+    const { user, captioned } = attachmentOf(ws);
+    if (!captioned) return;
+    const asking = oneMore(this.asking.get(ws), Date.now(), MINUTE_MS, CAPTION_ASKS_A_MINUTE);
+    if (!asking) return;
+    this.asking.set(ws, asking);
+    this.broadcast({ type: "huddle.captions.asked", userId: user.id }, ws);
   }
 
   /**

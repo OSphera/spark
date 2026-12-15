@@ -426,6 +426,12 @@ export type HuddleClientFrame =
    * name marked `CAPTIONS_VIA`, and nothing of a phrase while it's said.
    */
   | { type: "huddle.caption"; line: number; text: string; final?: true }
+  /**
+   * The person asks everyone else in the huddle to have their tabs caption them too, so that its thread
+   * has what each of them says, as `huddle.captions.asked` tells them. Only someone whose own tab
+   * captions them asks, and the room tells of only so many of a tab's asks in a while.
+   */
+  | { type: "huddle.captions.ask" }
   | { type: "ping" };
 
 /** What a tab hears on its huddle's socket. */
@@ -452,6 +458,8 @@ export type HuddleServerFrame =
   | { type: "huddle.reacted"; userId: UserId; emoji: string }
   /** What someone else in the huddle is saying, as their own tab captions it: the text of their phrase `line` now, in place of any the tab has of that line, and whether that's the whole of it. */
   | { type: "huddle.captioned"; userId: UserId; line: number; text: string; final?: true }
+  /** Someone else in the huddle, who's captioned, asks everyone to be: a tab that could caption its person and doesn't offers to. */
+  | { type: "huddle.captions.asked"; userId: UserId }
   /** The SFU's answer to the offer the tab published its `kind` with. */
   | { type: "huddle.published"; kind: HuddleTrackKind; sdp: string }
   /**
@@ -678,6 +686,8 @@ export function parseHuddleClientFrame(raw: string): HuddleClientFrame | null {
     }
     case "huddle.captions":
       return typeof frame.on === "boolean" ? { type: "huddle.captions", on: frame.on } : null;
+    case "huddle.captions.ask":
+      return { type: "huddle.captions.ask" };
     case "huddle.caption": {
       const [line, text] = [captionLineOf(frame.line), captionTextOf(frame.text)];
       if (line === null || text === null || !isSaidOrNot(frame.final)) return null;

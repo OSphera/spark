@@ -24,6 +24,7 @@ const huddle = (changes: Partial<JoinedHuddle> = {}): JoinedHuddle => ({
   sticker: null,
   unstable: false,
   captioning: "off",
+  captionsAsked: null,
   microphone: true,
   microphoneId: "",
   speakerId: "",
@@ -35,7 +36,7 @@ const huddle = (changes: Partial<JoinedHuddle> = {}): JoinedHuddle => ({
   thread: true,
   ...changes,
 });
-const controls = () => ({ leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(), setSticker: vi.fn(), react: vi.fn(), setCaptions: vi.fn() });
+const controls = () => ({ leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(), setSticker: vi.fn(), react: vi.fn(), setCaptions: vi.fn(), askForCaptions: vi.fn(), declineCaptions: vi.fn() });
 
 afterEach(() => {
   can.caption = true;
@@ -71,6 +72,43 @@ describe("A huddle's captions", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Getting your captions ready…");
     act(() => showCaptions({ captions: [], loading: 0.42 }));
     expect(screen.getByRole("status")).toHaveTextContent("Getting your captions ready… 42%");
+  });
+});
+
+describe("Asking for captions", () => {
+  it("is offered to someone who's captioned while someone else isn't, once in a huddle", async () => {
+    const asked = controls();
+    const captioned = huddle({ captioning: "live", people: [inHuddle(sam), inHuddle(ada, { captioned: true })] });
+    act(() => showHuddle(captioned, asked));
+    const user = userEvent.setup();
+    const { rerender } = render(<HuddleCaptions huddle={captioned} />);
+    await user.click(screen.getByRole("button", { name: "Ask everyone to turn on captions" }));
+    expect(asked.askForCaptions).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button")).toBeNull();
+
+    // Not while everyone else is captioned already, nor to someone who isn't captioned themselves.
+    rerender(<HuddleCaptions huddle={huddle({ roomId: "other", captioning: "live" })} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<HuddleCaptions huddle={huddle({ roomId: "other", people: [inHuddle(sam), inHuddle(ada)] })} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    // In another huddle it's offered again, and can be closed unasked.
+    rerender(<HuddleCaptions huddle={{ ...captioned, roomId: "other" }} />);
+    await user.click(screen.getByRole("button", { name: "Don’t ask everyone to turn on captions" }));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(asked.askForCaptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers whoever is asked captions of their own, to take up or not", async () => {
+    const asked = controls();
+    const offered = huddle({ captionsAsked: "sam" });
+    act(() => showHuddle(offered, asked));
+    const user = userEvent.setup();
+    render(<HuddleCaptions huddle={offered} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Sam Rivera asks everyone to turn on captions, so the huddle’s thread has what you say.");
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    expect(asked.declineCaptions).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Caption what I say" }));
+    expect(asked.setCaptions.mock.calls).toEqual([[true]]);
   });
 });
 

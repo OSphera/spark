@@ -4,7 +4,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HUDDLE_HEADER, type ChatRoom } from "../src/chat-room";
 import type { Env } from "../src/env";
-import { APP_KEPT_MS, CAPTIONS_IN_TEN_SECONDS, HUDDLE_CHECK_MS, HUDDLE_SILENT_MS, HUDDLE_TAG, NO_OFFER, PUBLICATION_SETTLES_MS, REACTIONS_IN_TEN_SECONDS, TOO_FAST, type Huddle, type HuddleAttachment } from "../src/huddles/room";
+import { APP_KEPT_MS, CAPTION_ASKS_A_MINUTE, CAPTIONS_IN_TEN_SECONDS, HUDDLE_CHECK_MS, HUDDLE_SILENT_MS, HUDDLE_TAG, NO_OFFER, PUBLICATION_SETTLES_MS, REACTIONS_IN_TEN_SECONDS, TOO_FAST, type Huddle, type HuddleAttachment } from "../src/huddles/room";
 import { REVOCATIONS_KEPT_MS, sessionTag } from "../src/revocations";
 import { MAX_ROOM_FRAME_SIZE } from "../src/sockets";
 import { viewersOf } from "../src/viewing";
@@ -476,6 +476,14 @@ describe("A room's huddle", () => {
     // Her own tab hears none of them, having them already, and a caption is nowhere in what the room remembers.
     expect([adas.pending("huddle.captioned"), adas.pending("error")]).toEqual([[], []]);
     expect(JSON.stringify(await remembered(room))).not.toMatch(/Ask not|Heard again/);
+
+    // She asks the others to be captioned too, which they hear, and she doesn't, as often as a tab may in a minute.
+    for (let nth = 0; nth <= CAPTION_ASKS_A_MINUTE; nth++) adas.send({ type: "huddle.captions.ask" });
+    for (let nth = 0; nth < CAPTION_ASKS_A_MINUTE; nth++) expect(await graces.next("huddle.captions.asked")).toEqual({ type: "huddle.captions.asked", userId: ada.user.id });
+    // Grace, who isn't captioned, asks nobody.
+    graces.send({ type: "huddle.captions.ask" });
+    await reached(adas, graces);
+    expect([adas.pending("huddle.captions.asked"), graces.pending("huddle.captions.asked")]).toEqual([[], []]);
 
     adas.send({ type: "huddle.captions", on: false });
     expect(await graces.next("huddle.changed")).toEqual({ type: "huddle.changed", person: person(ada) });
