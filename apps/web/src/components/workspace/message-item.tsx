@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CardAction, EphemeralMessage, Me, Message, User } from "@ember/protocol";
+import { CAPTIONS_VIA } from "@ember/protocol/huddles";
 import { isAllEmoji } from "@ember/richtext/dom";
 import { NavArrowRight } from "@/components/icons/iconoir";
 import { PageLink } from "@/components/page-link";
@@ -330,11 +331,11 @@ export const MessageItem = memo(function MessageItem({ message, me, threaded: fo
   // Edited messages are marked, as Slack marks them, so readers can tell a message changed.
   const edited = message.editedAt !== null && <span className="text-xs text-message-muted">(edited)</span>;
   // A message an AI app sent as its author says which, by the name the app gave itself, so nobody takes
-  // the app's words for the person's. It's only text, and a long name runs to an ellipsis.
+  // the app's words for the person's. So does what someone said in a huddle, which their computer wrote down. It's only text, and a long name runs to an ellipsis.
   const via = message.sentVia !== undefined && (
     <>
       {" "}
-      <span title={`Sent by ${message.sentVia}, an AI app`} className="min-w-0 truncate text-xs text-message-muted">
+      <span title={message.sentVia === CAPTIONS_VIA ? "Said in the huddle, as their own computer heard it" : `Sent by ${message.sentVia}, an AI app`} className="min-w-0 truncate text-xs text-message-muted">
         via {message.sentVia}
       </span>
     </>

@@ -164,6 +164,12 @@ export const MAX_REACTION_LENGTH = 16;
  */
 export const MAX_CAPTION_LENGTH = 400;
 
+/**
+ * What a message is marked as sent by (`Message.sentVia`) when it's what its creator said in a huddle,
+ * as their own tab captioned it, which the room wrote in the huddle's thread: nothing they typed.
+ */
+export const CAPTIONS_VIA = "captions";
+
 /** What a huddle closes a socket with, besides the codes a room closes one with (`CloseCode`). None is one to connect again after. */
 export const HuddleCloseCode = {
   /** The huddle has as many people as one takes. */
@@ -263,8 +269,8 @@ export interface HuddlePerson {
    */
   unstable?: true;
   /**
-   * Set while their tab captions what they say, for everyone in the huddle to read: their own
-   * computer turns their voice into words, and the words alone leave it.
+   * Set while their tab captions what they say, for everyone in the huddle to read, and for the
+   * huddle's thread to keep: their own computer turns their voice into words, and the words alone leave it.
    */
   captioned?: true;
 }
@@ -416,7 +422,8 @@ export type HuddleClientFrame =
    * by the tab: while they speak the tab says the phrase so far again and again, each time in place of
    * what it said of that line before, and once they pause, the whole of it, as `final`. The room tells
    * of them only while the tab has said it captions (`huddle.captions`), and of only so many of a
-   * tab's in a while, and keeps none.
+   * tab's in a while. It keeps the whole phrases, in the huddle's thread, as replies in their person's
+   * name marked `CAPTIONS_VIA`, and nothing of a phrase while it's said.
    */
   | { type: "huddle.caption"; line: number; text: string; final?: true }
   | { type: "ping" };

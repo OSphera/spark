@@ -206,8 +206,11 @@ export const offersCaptions = (huddle: JoinedHuddle) => canCaption() && (huddle.
 /** What turning a huddle's captions on or off is called, as they stand. */
 export const captionsLabel = (huddle: JoinedHuddle) => (huddle.captioning === "off" ? "Caption what I say" : "Stop captioning what I say");
 
+/** What it says when pointed at: turned on, what someone says is read by everyone in the huddle, and kept in its thread for the room. */
+export const captionsHint = (huddle: JoinedHuddle) => (huddle.captioning === "off" ? "Caption what I say, for everyone here, and keep it in the huddle's thread" : captionsLabel(huddle));
+
 /**
- * Captions what the tab's person says, for everyone in the huddle to read, or stops: after React, and
+ * Captions what the tab's person says, for everyone in the huddle to read and its thread to keep, or stops: after React, and
  * filled in ink while it does, or while the speech model that does it loads. Their own computer makes
  * the captions, so it's there only where the tab can (`canCaption`). A phone has it in More's menu.
  */
@@ -216,7 +219,7 @@ export function CaptionsTool({ huddle }: { huddle: JoinedHuddle }) {
   const on = huddle.captioning !== "off";
   const label = captionsLabel(huddle);
   return (
-    <button type="button" title={label} aria-label={label} aria-pressed={on} onClick={() => captionHuddle(!on)} className={cn(TOOL, on ? TOOL_ON : TOOL_OFF, "max-md:hidden")}>
+    <button type="button" title={captionsHint(huddle)} aria-label={label} aria-pressed={on} onClick={() => captionHuddle(!on)} className={cn(TOOL, on ? TOOL_ON : TOOL_OFF, "max-md:hidden")}>
       <ClosedCaptionsTag />
     </button>
   );

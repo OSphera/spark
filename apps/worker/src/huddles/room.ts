@@ -34,6 +34,7 @@ import type { InvitationPush } from "../workspace-store";
 import type { HuddleNow, ResumedHuddle } from "./message";
 import { relayServers } from "./relay";
 import { acceptAnswer, closeTracks, publishTracks, pullTracks, resizeTracks, SfuError, startSession, TRACKS_PER_REQUEST, type HuddleApp, type Pulled, type SfuApp } from "./sfu";
+import { Transcript, type Turn } from "./transcript";
 
 // A room's huddle, which the room's Durable Object keeps beside its own sockets (src/chat-room.ts): who's
 // in it, and what each of them publishes and receives at Cloudflare's Realtime SFU, which carries what
@@ -77,7 +78,9 @@ import { acceptAnswer, closeTracks, publishTracks, pullTracks, resizeTracks, Sfu
 // Whether someone's tab captions what they say is in their socket's attachment too, and the others see
 // it on their tile. The captions themselves are words their own computer made of their voice, which
 // come a couple of times a second while they speak: the room passes each to the others as it comes,
-// keeps none, and counts them in memory alone, so that a caption writes nothing.
+// counts them in memory alone, and keeps nothing of a phrase while it's said. Each whole phrase goes
+// into its person's turn of the huddle's transcript (./transcript.ts), which the room writes in the
+// huddle's thread.
 //
 // The room keeps a message of each huddle among its own (./message.ts), which it brings in step as
 // people join and leave: the huddle tells it that they have, and what it is now. The huddle gives the
@@ -449,6 +452,8 @@ export class Huddle {
   private readonly receiving = noLines();
   /** How many captions of each socket's the room has passed on in the ten seconds that started at `since`, once it has passed one on. */
   private readonly captioning = new WeakMap<WebSocket, Tally>();
+  /** What's been said that the huddle's thread doesn't have yet. */
+  private readonly transcript: Transcript;
   /** The tracks the SFU didn't close, once read from the object's storage. */
   private kept: Promise<Unclosed[]> | null = null;
   /** The room whose huddle the Workspace has heard of, and not yet the end of, once read from the object's storage. */
@@ -471,7 +476,11 @@ export class Huddle {
      * left it, once the room's events before it are done: whoever leaves again before then was in it.
      */
     private readonly changed: (now: HuddleNow | null) => Promise<unknown>,
-  ) {}
+    /** Keeps a turn of the huddle's transcript in its thread, once the room's events before it are done. */
+    transcribe: (turn: Turn) => void,
+  ) {
+    this.transcript = new Transcript(transcribe);
+  }
 
   /** Whether `ws` is one of the huddle's sockets, rather than one of the room's own. */
   has(ws: WebSocket): boolean {
@@ -593,6 +602,7 @@ export class Huddle {
   left(ws: WebSocket): void {
     const attachment = attachmentOf(ws);
     if (attachment.revoked) return;
+    this.transcript.end(attachment.user.id);
     this.broadcast({ type: "huddle.left", userId: attachment.user.id }, ws);
     this.ctx.waitUntil(this.cutOff(ws, attachment));
     this.reportSoon();
@@ -737,24 +747,28 @@ export class Huddle {
   /** Tells the others that `ws`'s tab captions what its person says now, or no longer does. */
   private showCaptioned(ws: WebSocket, captioned: boolean): void {
     if ((attachmentOf(ws).captioned ?? false) === captioned) return;
-    if (!captioned) this.captioning.delete(ws);
+    if (!captioned) {
+      this.captioning.delete(ws);
+      this.transcript.end(attachmentOf(ws).user.id);
+    }
     this.broadcast({ type: "huddle.changed", person: personOf(change(ws, ({ captioned: _, ...attachment }) => ({ ...attachment, ...(captioned && { captioned }) }))) }, ws);
   }
 
   /**
    * Passes what `ws`'s person is saying to everyone else in the huddle, as their tab captioned it, and
-   * keeps none of it. Only from a tab the others see is captioning, so nobody's words are passed on
+   * takes a whole phrase into their turn of the transcript. Only from a tab the others see is captioning, so nobody's words are passed on
    * without their tile saying so. Past as many as the room passes on in ten seconds, a tab's captions
    * go unpassed, and it's told nothing of that. They're counted in memory, which a caption leaves the
    * socket's attachment unwritten for: a room that sleeps between two starts the count again.
    */
   private caption(ws: WebSocket, line: number, text: string, final: boolean): void {
-    const { user, captioned } = attachmentOf(ws);
+    const { user, captioned, roomId, messageId } = attachmentOf(ws);
     if (!captioned) return;
     const captioning = oneMore(this.captioning.get(ws), Date.now(), TEN_SECONDS_MS, CAPTIONS_IN_TEN_SECONDS);
     if (!captioning) return;
     this.captioning.set(ws, captioning);
     this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
+    if (final && text.trim() !== "" && messageId !== undefined) this.transcript.said(user, roomId, messageId, text.trim());
   }
 
   /**
@@ -1135,6 +1149,8 @@ export class Huddle {
   private close(socket: WebSocket, code: CloseCode | HuddleCloseCode | typeof TOO_LARGE, cut = true): HuddleAttachment | null {
     if (socket.readyState !== WebSocket.OPEN) return null;
     const attachment = change(socket, (attachment) => ({ ...attachment, revoked: true }));
+    // Whoever the room takes out itself, as someone who lost the room, leaves nothing more in its thread.
+    this.transcript.drop(attachment.user.id);
     socket.close(code, CLOSE_REASONS[code]);
     if (cut) this.ctx.waitUntil(this.cutOff(socket, attachment));
     return attachment;
