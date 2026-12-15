@@ -33,8 +33,9 @@ on any table or column an Ember migration made before the fork was made. It must
 might add later, and nothing of Ember's can rely on ours. Then "all of Ember's, then ours" and "as they
 arrived" give the same database.
 
-Ours so far only add columns to Ember's tables: `messages.sent_via`, `messages.first_reading`, and `users.owner_id`,
-`users.bot_key_digest`, `users.bot_key_used_at`, `accounts.personal_agents` and `accounts.services`.
+Ours so far add columns to Ember's tables: `messages.sent_via`, `messages.first_reading`, and `users.owner_id`,
+`users.bot_key_digest`, `users.bot_key_used_at`, `accounts.personal_agents`, `accounts.services` and
+`sessions.identity_grant`, and two tables, `room_owners` and `identity_grants`.
 
 ## Adding one
 

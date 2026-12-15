@@ -436,38 +436,46 @@ offers it.
 The provider keeps having its say after sign-in. Each sign-in keeps the refresh token the provider
 gave, encrypted, and once an hour the Workspace asks the provider again with it. When the provider no
 longer takes it, as once someone is removed or deactivated there, or signs out there, or their token
-expires unused, which it doesn't tell apart, the sessions that account signed in here end. When
-someone is no longer in an allowed group, they're suspended, their sessions ending, until the next
-hourly check, or a sign-in, finds them in one again. A refreshed ID token that leaves the groups
-claim out puts its person in no group, but a refresh with no ID token goes by the userinfo endpoint,
-and when that leaves the claim out, as Entra's does, it says nothing of groups, so a provider that
-gives no ID token on refresh only enforces groups at the next sign-in, and one with neither a
-refreshed ID token nor a userinfo endpoint keeps its accounts while it takes their refresh tokens,
-without checking their groups. Ember needs the userinfo endpoint's answer only when there's no ID
-token, or when Allowed groups lists some and the ID token leaves the groups claim out; otherwise,
-while it's down, the ID token's word stands. An answer counts only whole: one whose ID token doesn't
-check out, or whose userinfo endpoint answers for someone else, or doesn't answer when it's needed,
-is no answer. A provider that doesn't answer is asked again every few minutes, for a day, after which
-the sessions the account signed in end. The Workspace keeps one refresh token per account, the latest
-sign-in's, so with a provider that rotates refresh tokens, an answer lost on its way back ends that
-account's sessions here at the next check; signing in again starts them anew. A provider that gives
-no refresh token leaves nothing to ask with, so after sign-in only a back-channel logout or the next
-sign-in checks the account again. A back-channel logout ends the sessions that the provider's
-session signed in here at once, or every session an account signed in, when it names the account, of
-those signed in by the time the logout was issued, as the provider's clock has it, so that one
-delivered late, or sent again, never ends a session signed in since. Either way, the sessions someone
-opened with the sign-in link on their own profile end with the one that showed it, but not one opened
-with a link an administrator made for them.
+expires unused, which it doesn't tell apart, the sessions that sign-in started here end, and no
+others: each device someone signs in on has a refresh token of its own, so signing out there on one
+leaves them signed in on the rest, and the provider's "sign out everywhere else" leaves the one they
+chose, as long as the provider keeps its own sessions apart. When someone is no longer in an allowed
+group, they're suspended, their sessions ending, until the next hourly check, or a sign-in, finds
+them in one again. A refreshed ID token that leaves the groups claim out puts its person in no group,
+but a refresh with no ID token goes by the userinfo endpoint, and when that leaves the claim out, as
+Entra's does, it says nothing of groups, so a provider that gives no ID token on refresh only
+enforces groups at the next sign-in, and one with neither a refreshed ID token nor a userinfo
+endpoint keeps its accounts while it takes their refresh tokens, without checking their groups. Ember
+needs the userinfo endpoint's answer only when there's no ID token, or when Allowed groups lists some
+and the ID token leaves the groups claim out; otherwise, while it's down, the ID token's word stands.
+An answer counts only whole: one whose ID token doesn't check out, or whose userinfo endpoint answers
+for someone else, or doesn't answer when it's needed, is no answer. A provider that doesn't answer is
+asked again every few minutes, for a day, after which the sessions that came with the sign-in end.
+With a provider that rotates refresh tokens and takes each only once, an answer lost on its way back
+ends that sign-in's sessions here at the next check; signing in again starts them anew. A provider
+that gives no refresh token leaves nothing to ask with, so after sign-in only a back-channel logout
+or the next sign-in checks the account again. A sign-in it gives none, though it gave the account's
+others one, ends with the last of those. Someone signed in before Spark kept a token for each sign-in
+has one for all the devices they were signed in on then, which end together, until they next sign in
+on each. A back-channel logout ends the sessions that the provider's session signed in here at once,
+or every session an account signed in, when it names the account, of those signed in by the time the
+logout was issued, as the provider's clock has it, so that one delivered late, or sent again, never
+ends a session signed in since. Either way, the sessions someone opened with the sign-in link on
+their own profile end with the one that showed it, but not one opened with a link an administrator
+made for them.
 
-When the provider refuses someone's refresh token, or hasn't answered for it in a day, the keys of the
-personal agents they made wait too: they read, post and follow huddles again once their person signs in
-with the provider again. Once it's forgotten, or another takes its place, they wait until their person
-signs in as Spark then lets them, as with an administrator's sign-in link: changing the provider alone
-gives nobody it had refused their agents back. Someone who has a password in Spark has another way in, so their agents' keys
-go on working. A back-channel logout alone holds no key, as signing out at the provider sends one: the
-next hourly check asks, and holds them if the provider refuses. With a provider that gives no refresh
-token there's nothing to ask with, so nothing does. While someone is suspended for leaving the allowed
-groups, their agents' keys don't work either.
+When the provider has refused every refresh token someone's sign-ins kept, or hasn't answered for
+them in a day, the keys of the personal agents they made wait too: they read, post and follow huddles
+again once their person signs in with the provider again. Once it's forgotten, or another takes its
+place, they wait until their person signs in as Spark then lets them, as with an administrator's
+sign-in link: changing the provider alone gives nobody it had refused their agents back. Someone who
+has a password in Spark has another way in, so their agents' keys go on working. A back-channel
+logout alone holds no key, as signing out at the provider sends one: the next hourly check asks, and
+holds them if the provider refuses. Nor does signing out at the provider on one device while they're
+signed in on another. The last sign-in someone has is asked about even once they've signed out of
+Spark everywhere, so that their agents stop when the provider removes them. With a provider that
+gives no refresh token there's nothing to ask with, so nothing does. While someone is suspended for
+leaving the allowed groups, their agents' keys don't work either.
 
 The provider doesn't tell someone removed there from someone who signed out, so they stay a member here,
 listed and in their rooms. When someone is removed at the provider for good, remove them in Spark too, in
