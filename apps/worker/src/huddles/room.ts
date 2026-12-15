@@ -74,6 +74,11 @@ import { acceptAnswer, closeTracks, publishTracks, pullTracks, resizeTracks, Sfu
 // and says, and the others' tabs mark on their tile. A reaction is kept nowhere: the room tells
 // everyone in the huddle of it as it comes, and it's gone.
 //
+// Whether someone's tab captions what they say is in their socket's attachment too, and the others see
+// it on their tile. The captions themselves are words their own computer made of their voice, which
+// come a couple of times a second while they speak: the room passes each to the others as it comes,
+// keeps none, and counts them in memory alone, so that a caption writes nothing.
+//
 // The room keeps a message of each huddle among its own (./message.ts), which it brings in step as
 // people join and leave: the huddle tells it that they have, and what it is now. The huddle gives the
 // message its id as it starts, and tells it to everyone it welcomes, whose tabs show the message's
@@ -108,6 +113,12 @@ const MINUTE_MS = 60_000;
 /** How many of a tab's reactions the room tells the huddle of in ten seconds: everyone in it hears of each. */
 export const REACTIONS_IN_TEN_SECONDS = 20;
 const TEN_SECONDS_MS = 10_000;
+
+/**
+ * How many of a tab's captions the room passes on in ten seconds: a tab says a phrase so far twice a
+ * second while its person speaks, and the whole of it at each pause, which is half as many as this.
+ */
+export const CAPTIONS_IN_TEN_SECONDS = 60;
 
 /**
  * The most people one check takes out for being unheard. The SFU is asked about each of them once for
@@ -296,6 +307,8 @@ export interface HuddleAttachment {
   sticker?: HuddleSticker;
   /** Set while the tab says its connection is unstable. A tab they move to starts steady, until it says otherwise. */
   unstable?: true;
+  /** Set while the tab says it captions what its person says. A tab they move to starts without, until it says so. */
+  captioned?: true;
   /** The SFU app the tab's connections are with: a huddle runs through one. */
   appId: string;
   /** The pair that carries the voices: the tab's microphone, and everyone else's. */
@@ -358,7 +371,7 @@ const changeConnections = (ws: WebSocket, kind: HuddleTrackKind, changed: (conne
 /** Whether the others can receive what a tab publishes: its sending connection has connected. */
 const isConnected = (publishing: Publishing | undefined) => publishing?.connectedAt !== undefined;
 
-const personOf = ({ user, muted, sticker, unstable, publishing, cameras, screens }: HuddleAttachment): HuddlePerson => ({
+const personOf = ({ user, muted, sticker, unstable, captioned, publishing, cameras, screens }: HuddleAttachment): HuddlePerson => ({
   user,
   muted,
   audio: isConnected(publishing),
@@ -366,6 +379,7 @@ const personOf = ({ user, muted, sticker, unstable, publishing, cameras, screens
   screen: isConnected(screens?.publishing),
   ...(sticker && { sticker }),
   ...(unstable && { unstable }),
+  ...(captioned && { captioned }),
 });
 
 const midsOf = (tracks: Array<{ mid: string }>) => tracks.map(({ mid }) => mid);
@@ -433,6 +447,8 @@ export class Huddle {
   /** What each socket's frames for its sending connections wait behind, and those for its receiving connections. */
   private readonly sending = noLines();
   private readonly receiving = noLines();
+  /** How many captions of each socket's the room has passed on in the ten seconds that started at `since`, once it has passed one on. */
+  private readonly captioning = new WeakMap<WebSocket, Tally>();
   /** The tracks the SFU didn't close, once read from the object's storage. */
   private kept: Promise<Unclosed[]> | null = null;
   /** The room whose huddle the Workspace has heard of, and not yet the end of, once read from the object's storage. */
@@ -566,6 +582,10 @@ export class Huddle {
         return this.showConnection(ws, frame.unstable);
       case "huddle.react":
         return this.react(ws, frame.emoji);
+      case "huddle.captions":
+        return this.showCaptioned(ws, frame.on);
+      case "huddle.caption":
+        return this.caption(ws, frame.line, frame.text, frame.final === true);
     }
   }
 
@@ -712,6 +732,29 @@ export class Huddle {
     if (!reacting) return;
     const { user } = change(ws, (attachment) => ({ ...attachment, reacting }));
     this.broadcast({ type: "huddle.reacted", userId: user.id, emoji });
+  }
+
+  /** Tells the others that `ws`'s tab captions what its person says now, or no longer does. */
+  private showCaptioned(ws: WebSocket, captioned: boolean): void {
+    if ((attachmentOf(ws).captioned ?? false) === captioned) return;
+    if (!captioned) this.captioning.delete(ws);
+    this.broadcast({ type: "huddle.changed", person: personOf(change(ws, ({ captioned: _, ...attachment }) => ({ ...attachment, ...(captioned && { captioned }) }))) }, ws);
+  }
+
+  /**
+   * Passes what `ws`'s person is saying to everyone else in the huddle, as their tab captioned it, and
+   * keeps none of it. Only from a tab the others see is captioning, so nobody's words are passed on
+   * without their tile saying so. Past as many as the room passes on in ten seconds, a tab's captions
+   * go unpassed, and it's told nothing of that. They're counted in memory, which a caption leaves the
+   * socket's attachment unwritten for: a room that sleeps between two starts the count again.
+   */
+  private caption(ws: WebSocket, line: number, text: string, final: boolean): void {
+    const { user, captioned } = attachmentOf(ws);
+    if (!captioned) return;
+    const captioning = oneMore(this.captioning.get(ws), Date.now(), TEN_SECONDS_MS, CAPTIONS_IN_TEN_SECONDS);
+    if (!captioning) return;
+    this.captioning.set(ws, captioning);
+    this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
   }
 
   /**
