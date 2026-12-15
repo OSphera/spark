@@ -10,6 +10,7 @@ import {
   PASSWORD_RESET_SIGN_IN,
   withEmailAddress,
 } from "@ember/protocol";
+import { SSO_SIGN_IN_NEEDED } from "@ember/protocol/sso";
 import { AuthAlternative } from "@/components/auth-alternative";
 import { AUTH_FORM, AuthCard, AuthHeading, AuthPage, Problem, type SignedOutWorkspace } from "@/components/auth-page";
 import { FIELD_INPUT, Field, SubmitButton } from "@/components/field";
@@ -61,7 +62,7 @@ export function PasswordResetPage({ workspace }: { workspace: SignedOutWorkspace
       <AuthPage workspace={workspace}>
         <AuthCard>
           <AuthHeading title="Reset your password" logo={workspace.account.logo}>
-            {CANT_EMAIL_CODES}
+            {workspace.account.ssoOnly ? SSO_SIGN_IN_NEEDED : CANT_EMAIL_CODES}
           </AuthHeading>
           <AuthAlternative question="Remembered it?" action="Sign in" href={withEmailAddress(SIGN_IN_PATH, emailAddress)} />
         </AuthCard>

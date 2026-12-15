@@ -1,4 +1,5 @@
 import { EMAIL_LINK_GONE, parseInvitationRequest, type EmailLinkFor, type Invited, type ResentInvitation } from "@ember/protocol";
+import { SSO_ONLY_INVITATIONS } from "@ember/protocol/sso";
 import { credentialsOf, newSessionToken, tokenDigest } from "./auth";
 import { jsonBodyOf } from "./bodies";
 import { originFor } from "./custom-domain";
@@ -42,6 +43,7 @@ export async function invite(request: Request, env: Env): Promise<Response> {
   const invited = await workspace(env).invite(credentials, invitations, await emberOrigin(request, env));
   if (!invited) return problem(401, NOT_SIGNED_IN);
   if (invited === "forbidden") return problem(403, ADMINISTRATORS_ONLY);
+  if (invited === "sso only") return problem(409, SSO_ONLY_INVITATIONS);
   if (typeof emailAddresses === "string") return problem(422, emailAddresses);
   // The links Ember didn't email are secrets that no one else should keep.
   return Response.json(invited satisfies Invited, { headers: { "Cache-Control": "no-store" } });
@@ -53,6 +55,7 @@ export async function resendInvitation(request: Request, env: Env, id: string): 
   const resent = credentials && (await workspace(env).resendInvitation(credentials, id, await newEmailLink(env), await emberOrigin(request, env)));
   if (!resent) return problem(401, NOT_SIGNED_IN);
   if (resent === "forbidden") return problem(403, ADMINISTRATORS_ONLY);
+  if (resent === "sso only") return problem(409, SSO_ONLY_INVITATIONS);
   if (resent === "not found") return problem(404, "Not found");
   return Response.json(resent satisfies ResentInvitation, { headers: { "Cache-Control": "no-store" } });
 }

@@ -27,6 +27,8 @@ EMBER_SETUP_PASSWORD=
 # SSO_ISSUER=
 # SSO_CLIENT_ID=
 # SSO_CLIENT_SECRET=
+# As off, turns Single sign-on only off, so that passwords sign in again when nobody can with the provider.
+# SSO_ONLY=off
 # A Turnstile widget's keys, with which open sign-up checks that whoever signs up is a person. Cloudflare's
 # test keys, 1x00000000000000000000AA and 1x0000000000000000000000000000000AA, always pass, on localhost too.
 # TURNSTILE_SITE_KEY=

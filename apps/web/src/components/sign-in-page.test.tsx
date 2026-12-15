@@ -6,7 +6,7 @@ import {
   signInSaying,
   type Bootstrap,
 } from "@ember/protocol";
-import { SSO_SIGN_IN_PROBLEMS, type SsoSignInProblem } from "@ember/protocol/sso";
+import { SSO_SIGN_IN_NEEDED, SSO_SIGN_IN_PROBLEMS, type SsoSignInProblem } from "@ember/protocol/sso";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -324,6 +324,27 @@ describe("Sign in with single sign-on", () => {
   it("goes home once signed in when this tab came to sign in itself", () => {
     render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
     expect(screen.getByRole("link", { name: "Sign in with Acme" })).toHaveAttribute("href", "/auth/sso");
+  });
+
+  it("is all the page offers while it's the only way in, coming back to the page this tab was sent from", () => {
+    sessionStorage.setItem("ember:return-to", "/rooms/abc");
+    history.replaceState(null, "", "/session/new?sso=taken_only");
+    const only = { ...offered, guestSignIn: true, passwordResetCodes: true, account: { ...offered.account, openSignUp: true, ssoOnly: true } };
+    render(<SignInPage workspace={only} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    expect(screen.getByRole("heading", { name: "Sign in to Spark" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Skip to main content", "Sign in with Acme"]);
+    expect(screen.getByRole("link", { name: "Sign in with Acme" })).toHaveAttribute("href", "/auth/sso?return_to=%2Frooms%2Fabc");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(SSO_SIGN_IN_PROBLEMS.taken_only);
+  });
+
+  it("says a password no longer signs anyone in, once single sign-on became the only way in since the page loaded", async () => {
+    respond(403, { error: SSO_SIGN_IN_NEEDED });
+    render(<SignInPage workspace={offered} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
+    await signIn("analytical engine");
+    expect(await screen.findByRole("alert")).toHaveTextContent(SSO_SIGN_IN_NEEDED);
   });
 
   it("offers nothing of it while it isn't offered", () => {

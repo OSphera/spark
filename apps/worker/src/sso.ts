@@ -1,4 +1,4 @@
-import { welcomePath, type AccountSettings } from "@ember/protocol";
+import { welcomePath, type Account, type AccountSettings } from "@ember/protocol";
 import {
   CLIENT_ID_REFUSED,
   CLIENT_SECRET_REFUSED,
@@ -9,6 +9,9 @@ import {
   parseSsoSetup,
   SSO_CALLBACK_PATH,
   SSO_FORBIDDEN,
+  SSO_ONLY_HELD_OFF,
+  SSO_ONLY_KEEPS_PROVIDER,
+  SSO_ONLY_SIGN_IN_FIRST,
   SSO_PROBLEM_PARAM,
   SSO_SETUP_NEEDED,
   type SsoField,
@@ -30,7 +33,7 @@ import { urlOf } from "./request-url";
 import { seal } from "./sealed";
 import { isToken } from "./secrets";
 import { claimsOf, memberOf, ssoProviderOf, ssoSecretsOf, type SsoProvider } from "./sso-provider";
-import { SSO_CHECK_MS, SSO_ROUND_TRIP_MS, workspace } from "./workspace";
+import { SSO_CHECK_MS, SSO_ROUND_TRIP_MS, workspace, type SsoOnlyRefusal } from "./workspace";
 import type { SavedSso, SignInKept } from "./workspace-store";
 
 // Signing in with the single sign-on provider, by OpenID Connect's authorization code flow with PKCE
@@ -230,6 +233,27 @@ export async function forgetSso(request: Request, env: Env): Promise<Response> {
 /** What the card says of whom the provider lets in, as it's kept. */
 const namedIn = ({ name, scopes, groupsClaim, allowedGroups }: SsoSetup) => ({ name, scopes, groupsClaim, allowedGroups });
 
+/** Why Single sign-on only wasn't turned on, for each of the Workspace's reasons. */
+const ONLY_REFUSALS: Record<SsoOnlyRefusal, string> = {
+  "not set up": SSO_SETUP_NEEDED,
+  "held off": SSO_ONLY_HELD_OFF,
+  "signed in otherwise": SSO_ONLY_SIGN_IN_FIRST,
+};
+
+/**
+ * `POST /api/account/sso/only`, as the card's Single sign-on only does: makes the provider the only way
+ * in (`Workspace.signInOnlyWithSso`), answering the account as it is then, or 409 saying why it can't be.
+ * Nothing here turns it off again: only the deployment's `SSO_ONLY` does.
+ */
+export async function signInOnlyWithSso(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  const account = credentials && (await workspace(env).signInOnlyWithSso(credentials));
+  if (!account) return problem(401, NOT_SIGNED_IN);
+  if (account === "forbidden") return problem(403, SSO_FORBIDDEN);
+  if (typeof account === "string") return problem(409, ONLY_REFUSALS[account]);
+  return Response.json(account satisfies Account);
+}
+
 /** What's kept beside the deployment's secrets, which give the issuer, app and secret: the rest, and whatever the card kept of its own, for once they're gone. */
 const besideSecrets = (setup: SsoSetup, saved: SavedSso | null): SavedSso => ({
   issuer: saved?.issuer ?? null,
@@ -257,9 +281,10 @@ function discoveryRefusal(discovery: Awaited<ReturnType<typeof discover>>): Refu
   return null;
 }
 
-/** The answer to changing single sign-on: the provider as it is then, or who can't change it. */
-function ssoAnswer(changed: { sso: SsoSettings | null } | "forbidden" | null): Response {
+/** The answer to changing single sign-on: the provider as it is then, or who can't change it, or why it can't change while it's the only way in. */
+function ssoAnswer(changed: { sso: SsoSettings | null } | "only way in" | "forbidden" | null): Response {
   if (!changed) return problem(401, NOT_SIGNED_IN);
+  if (changed === "only way in") return problem(409, SSO_ONLY_KEEPS_PROVIDER);
   if (changed === "forbidden") return problem(403, SSO_FORBIDDEN);
   return Response.json(changed satisfies SsoSaved | SsoForgotten, { headers: PRIVATE });
 }

@@ -134,7 +134,7 @@ import type { OutsideAiSettings, OutsideAnswer, OutsideAnswered, OutsideAsk, Out
 import type { HandledReports, NewReport, Report, ReportHandling, ReportOutcome, Reports } from "@ember/protocol/reports";
 import type { RoomOwners, RoomOwnersChange } from "@ember/protocol/room-owners";
 import type { CommunityServices } from "@ember/protocol/services";
-import { SSO_SETTINGS_PATH, type SsoForgotten, type SsoSaved, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
+import { SSO_ONLY_PATH, SSO_SETTINGS_PATH, type SsoForgotten, type SsoSaved, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
 import type { LogoVariants } from "@/lib/previews";
 
 // The session lives in an HttpOnly cookie, which the browser sends with every request and socket,
@@ -654,6 +654,14 @@ export async function saveSso(setup: SsoSetup): Promise<SsoSettings> {
  */
 export async function forgetSso(): Promise<SsoSettings | null> {
   return (await request<SsoForgotten>(SSO_SETTINGS_PATH, { method: "DELETE" })).sso;
+}
+
+/**
+ * Makes the single sign-on provider the only way in, which signs out everyone who signed in another way,
+ * answering the account as it is then. Fails with a 409 ApiError saying why it can't be.
+ */
+export async function signInOnlyWithSso(): Promise<Account> {
+  return request<Account>(SSO_ONLY_PATH, { method: "POST" });
 }
 
 /**

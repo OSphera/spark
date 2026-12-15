@@ -28,7 +28,7 @@ import {
 import { blockedWordUnmatchable } from "@ember/protocol/blocked-words";
 import { RELAY_WITHOUT_HUDDLES, type HuddleRelaySetup, type HuddlesSetup } from "@ember/protocol/huddles";
 import type { Reports } from "@ember/protocol/reports";
-import type { SsoSettings, SsoSetup } from "@ember/protocol/sso";
+import { SSO_ONLY_SIGN_IN_FIRST, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
 import { FlashProvider } from "@/components/flash";
 import { Sheet } from "@/components/ui/sheet";
 import { AccountContext } from "@/hooks/use-account";
@@ -52,7 +52,7 @@ import {
 import { CONFIRM_REMOVE } from "./people-list";
 import { workspaceSectionPath, type WorkspaceSection } from "./settings-navigation";
 import { CHANGES_SAVED } from "./settings-page";
-import { CONFIRM_FORGET_SSO } from "./sso-settings";
+import { CONFIRM_FORGET_SSO, CONFIRM_SSO_ONLY } from "./sso-settings";
 import { CONFIRM_OPEN } from "./ways-to-join";
 import { WorkspaceSettingsPage } from "./workspace-settings-page";
 
@@ -127,13 +127,15 @@ interface Answers {
   logoSaved?: () => Response | Promise<Response>;
   /** What making, renaming or deleting a section answers, rather than the section as asked. */
   sectioned?: () => Response | Promise<Response>;
+  /** Why making single sign-on the only way in is refused. */
+  onlyRefused?: string;
 }
 
 /** The workspace's logo once one is uploaded. */
 const LOGO = "/account/logo?v=20261017120000";
 
 /** Answers the page's requests as the server would for `settings`, or as `answers` says. */
-function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, removed, ordered, logoSaved, sectioned }: Answers = {}) {
+function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, removed, ordered, logoSaved, sectioned, onlyRefused }: Answers = {}) {
   let { account, emailDomains: keptDomains, email, turnstile, huddles, sso } = settings;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const request = `${init?.method ?? "GET"} ${String(input)}`;
@@ -218,6 +220,10 @@ function serve(settings: WorkspaceSettings, { saved, regenerated, roleChanged, r
         sso = null;
         account = { ...account, ssoJoin: false };
         return Response.json({ sso });
+      case "POST /api/account/sso/only":
+        if (onlyRefused) return Response.json({ error: onlyRefused }, { status: 409 });
+        account = { ...account, ssoOnly: true };
+        return Response.json(account);
       case "PUT /api/account/huddles":
         // The relay's TURN key is the account's, so it's kept through a change of app.
         huddles = { appId: (JSON.parse(String(init?.body)) as HuddlesSetup).appId, relayKeyId: huddles?.relayKeyId ?? null };
@@ -1417,6 +1423,32 @@ describe("Single sign-on", () => {
     await user.click(await screen.findByRole("button", { name: "Remove" }));
     expect(window.confirm).toHaveBeenCalledWith(CONFIRM_FORGET_SSO);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Change settings" })).not.toBeInTheDocument());
+  });
+
+  it("becomes the only way in once you confirm, setting the other ways aside and inviting no one", async () => {
+    serve(withAccount(withSso, { ssoJoin: true }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { onAccountChanged, user } = showPage();
+    expect(await screen.findByRole("region", { name: "Invite by email" })).toBeInTheDocument();
+    await user.click(await way("Single sign-on only"));
+    expect(window.confirm).toHaveBeenCalledWith(CONFIRM_SSO_ONLY);
+    await waitFor(() => expect(onAccountChanged).toHaveBeenLastCalledWith({ ...withSso.account, ssoJoin: true, ssoOnly: true }));
+    for (const name of ["Open", "Join link", "Email domain"]) {
+      expect(await way(name)).toBeDisabled();
+      expect(await way(name)).toHaveAccessibleDescription("Set aside while single sign-on is the only way in.");
+    }
+    expect(await way("Single sign-on")).toBeEnabled();
+    expect(screen.queryByRole("region", { name: "Invite by email" })).not.toBeInTheDocument();
+  });
+
+  it("says why it can't become the only way in", async () => {
+    serve(withAccount(withSso, { ssoJoin: true }), { onlyRefused: SSO_ONLY_SIGN_IN_FIRST });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { onFailed, user } = showPage();
+    await user.click(await way("Single sign-on only"));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ status: 409, message: SSO_ONLY_SIGN_IN_FIRST })));
+    expect(await way("Single sign-on only")).not.toBeChecked();
+    expect(await way("Join link")).toBeEnabled();
   });
 
   it("isn't shown to members, who hear that new people join with single sign-on while no other way lets anyone in", async () => {

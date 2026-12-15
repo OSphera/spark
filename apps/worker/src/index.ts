@@ -85,7 +85,7 @@ import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
 import { parseHuddleSoundChanges, type HuddleSoundsChanged, type PastHuddles } from "@ember/protocol/huddles";
 import { agentDirectRefused } from "@ember/protocol/personal-agents";
 import { parseNewReport, parseReportHandling, type HandledReports, type Reports } from "@ember/protocol/reports";
-import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_LOGOUT_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
+import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_LOGOUT_PATH, SSO_ONLY_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_NEEDED, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
 import { mentionPromptItem, specialMentionPromptItem, type SpecialMention } from "@ember/richtext";
 import { isAccountLogoPath, showAccountLogo, storeLogo } from "./account-logo";
 import {
@@ -126,7 +126,7 @@ import { addressRefusal, answerProbe, deployedAddressOf, lookUpDns, originFor, p
 import { redirectToHttps, requiresHttps, withHeaders } from "./headers";
 import { health, isUpPath, up } from "./health";
 import { forgetHuddleRelay, forgetHuddles, saveHuddleRelay, saveHuddles } from "./huddles/settings";
-import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoRefusal, startSsoSignIn } from "./sso";
+import { finishSsoSignIn, forgetSso, saveSso, signInOnlyWithSso, ssoBackchannelLogout, ssoRefusal, startSsoSignIn } from "./sso";
 import { invite, lookUpEmailLink, resendInvitation, revokeInvitation } from "./invitations";
 import { askForEmailLink, emailSignUpPage, invitationPage, join, joinCodeOf, joinPage, joinWithEmailLink, signUp, signUpPage } from "./join";
 import { checkResendApiKey } from "./mail";
@@ -189,7 +189,7 @@ async function signIn(request: Request, env: Env): Promise<Response> {
 /**
  * The sign-in: every attempt counts against its network's limit before anything is checked, and an
  * unknown email address costs a password check too, so the answer's timing doesn't say who has an
- * account.
+ * account. While single sign-on is the only way in, everyone is refused alike, before anything else.
  */
 async function signInWithPassword({ emailAddress, password }: Record<string, unknown>, request: Request, env: Env): Promise<Response> {
   // A blank password is refused before any lookup, and so is one longer than the form sends, which
@@ -203,6 +203,7 @@ async function signInWithPassword({ emailAddress, password }: Record<string, unk
     !isPasswordTooLong(password);
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
   const found = await workspace(env).beginSignIn(ip, given ? emailAddress : null);
+  if (found === "sso only") return problem(403, SSO_SIGN_IN_NEEDED);
   if (found === "limited") return problem(429, SIGN_IN_LIMITED);
   if (!given) return problem(401, SIGN_IN_REJECTED);
 
@@ -226,7 +227,8 @@ async function signInWithPassword({ emailAddress, password }: Record<string, unk
 
 /**
  * Signs someone in with just a name, as someone new every time, when EMBER_GUEST_SIGN_IN allows it,
- * unless the name is @ember's or an agent's, or has a word Blocked words keeps out.
+ * unless the name is @ember's or an agent's, or has a word Blocked words keeps out, or single sign-on is
+ * the only way in.
  */
 async function signInGuest(given: unknown, request: Request, env: Env): Promise<Response> {
   if (!guestSignIn(env)) return problem(403, "Signing in with just a name is turned off");
@@ -236,6 +238,7 @@ async function signInGuest(given: unknown, request: Request, env: Env): Promise<
 
   const token = newSessionToken();
   const user = await workspace(env).signInGuest(name, await tokenDigest(token, env.SESSION_SECRET), clientOf(request));
+  if (user === "sso only") return problem(403, SSO_SIGN_IN_NEEDED);
   if (user === "agent's name") return problem(422, agentsName(name));
   if (user === "blocked words") return problem(422, BLOCKED_WORDS_REFUSED);
   return json({ user }, { status: 201, headers: { "Set-Cookie": sessionCookie(request, token) } });
@@ -255,7 +258,7 @@ async function bootstrap(request: Request, env: Env): Promise<Response> {
     setup: account ? "complete" : "pending",
     setupAccess: setupAccessOf(request, env),
     setupPlaceholders: setupPlaceholdersOf(env),
-    guestSignIn: guestSignIn(env),
+    guestSignIn: guestSignIn(env) && !account?.ssoOnly,
     signInWithSso,
     // The deployment's keys take the place of any an administrator gave.
     turnstileSiteKey: turnstileKeysOf(env)?.siteKey ?? turnstileSiteKey,
@@ -675,7 +678,7 @@ async function unbanPerson(request: Request, env: Env, userId: UserId): Promise<
  * address and the link.
  */
 async function profileAnswer({ transfer, profile }: YourProfile, env: Env): Promise<Response> {
-  const transferId = await newTransferId(transfer, env.SESSION_SECRET);
+  const transferId = transfer ? await newTransferId(transfer, env.SESSION_SECRET) : undefined;
   return json({ profile, transferId } satisfies ProfileAnswer, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -1300,6 +1303,7 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/account/huddles/relay" && request.method === "DELETE") return () => forgetHuddleRelay(request, env);
   if (pathname === SSO_SETTINGS_PATH && request.method === "PUT") return () => saveSso(request, env);
   if (pathname === SSO_SETTINGS_PATH && request.method === "DELETE") return () => forgetSso(request, env);
+  if (pathname === SSO_ONLY_PATH && request.method === "POST") return () => signInOnlyWithSso(request, env);
   if (pathname === "/api/account/custom_domain_checks" && request.method === "POST") return () => checkCustomDomain(request, env);
   if (pathname === "/api/account/custom_domain_lookups" && request.method === "POST") return () => lookUpCustomDomain(request, env);
   if (pathname === LOGO_PATH && request.method === "PUT") return () => changeLogo(request, env);

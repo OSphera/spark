@@ -151,6 +151,12 @@ export const NEW_ACCOUNT_LOOKS = {
  * domain is on or not, and its huddles the app they run through, where pages hear only that they're on.
  */
 export interface JoinableAccount extends Omit<Account, "logo" | "huddles"> {
+  ssoOnly: boolean;
+  /**
+   * The issuer of the single sign-on provider an administrator made the only way in, or null while they
+   * haven't. It's the only way in, `ssoOnly`, only while that's the provider's issuer.
+   */
+  ssoOnlyIssuer: string | null;
   joinCode: string;
   updatedAt: string;
   storedLogo: StoredPicture | null;
@@ -291,6 +297,7 @@ export type AccountChange = Partial<
     | "joinLink"
     | "openSignUp"
     | "ssoJoin"
+    | "ssoOnlyIssuer"
     | "emailDomainSignUp"
 
     | "emailDomains"
@@ -327,6 +334,8 @@ export interface StoredSession {
   administrator: boolean;
   /** Whether the person signed in with just a name. */
   guest: boolean;
+  /** The single sign-on provider's issuer, if it signed the person in, or null for any other way in. */
+  issuer: string | null;
   /** When the session was last refreshed, in milliseconds since the epoch. */
   lastActiveAt: number;
 }
@@ -422,7 +431,7 @@ export interface LoggedOut {
   startedBy: number;
 }
 
-/** The sessions a back-channel logout ended, and whether it queued any revocations to close their sockets in rooms. */
+/** The sessions a back-channel logout ended, or making single sign-on the only way in did, and whether it queued any revocations to close their sockets in rooms. */
 export interface LoggedOutSessions {
   ended: Array<{ id: string; userId: UserId }>;
   queued: boolean;
@@ -838,6 +847,7 @@ interface SessionRow {
   name: string;
   administrator: number;
   guest: number;
+  identity_issuer: string | null;
 }
 
 const INSERT_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_address, user_agent, last_active_at, created_at, updated_at)
@@ -1062,6 +1072,17 @@ const loggingOut = (loggedOut: string) => ({
   end: `DELETE FROM sessions WHERE ${loggedOut} RETURNING id, user_id`,
 });
 
+/** The sessions that an account at issuer ?1 didn't sign in, guests' among them. */
+const SIGNED_IN_OTHERWISE = `sessions.identity_issuer IS NOT ?1`;
+
+/** What ends them, queuing their sockets' revocations with prefix ?2, code ?3, due at ?4. */
+const QUEUE_OTHERWISE_REVOCATIONS = `INSERT INTO pending_revocations (room_id, tag, code, due_at)
+  SELECT memberships.room_id, ?2 || sessions.id, ?3, ?4 FROM sessions JOIN memberships ON memberships.user_id = sessions.user_id
+  WHERE ${SIGNED_IN_OTHERWISE} RETURNING id`;
+/** As `loggingOut` has it: whoever has no other session has no browser that should hear their pushes. */
+const FORGET_OTHERWISE_PUSHES = `DELETE FROM push_subscriptions WHERE user_id IN (SELECT sessions.user_id FROM sessions WHERE ${SIGNED_IN_OTHERWISE})
+  AND NOT EXISTS (SELECT 1 FROM sessions AS kept WHERE kept.user_id = push_subscriptions.user_id AND kept.identity_issuer = ?1)`;
+const END_OTHERWISE_SESSIONS = `DELETE FROM sessions WHERE ${SIGNED_IN_OTHERWISE} RETURNING id, user_id`;
 /**
  * The same, for someone signing in with a sign-in link, unless they're no longer active, or are a guest
  * while ?7 says guests can't stay signed in, or the session ?8 names, which showed the link at ?9, has
@@ -1078,7 +1099,7 @@ const INSERT_TRANSFERRED_SESSION = `INSERT INTO sessions (id, user_id, token_dig
     AND (shower.id = users.id OR shower.role = ${ADMINISTRATOR})`;
 
 /** The session a token's digest names, if its person is still active. */
-const SESSION = `SELECT sessions.id AS session_id, sessions.last_active_at, users.id AS user_id, users.name,
+const SESSION = `SELECT sessions.id AS session_id, sessions.last_active_at, sessions.identity_issuer, users.id AS user_id, users.name,
     users.role = ${ADMINISTRATOR} AS administrator, users.guest
   FROM sessions JOIN users ON users.id = sessions.user_id
   WHERE sessions.token_digest = ? AND users.status = ${ACTIVE}`;
@@ -1537,6 +1558,14 @@ const signsUpOpenlyIn = (settings: Record<string, unknown> | null) => isPresent(
 /** Whether the single sign-on provider's people join with it, which the account's settings keep as `sso_join`: only while the setting is present. */
 const joinsWithSsoIn = (settings: Record<string, unknown> | null) => isPresent(settings?.sso_join);
 
+/**
+ * The issuer of the single sign-on provider that's the only way in, which the account's settings keep as
+ * `sso_only`, or null while there are others. Ember's SSO only, `sso_sign_in`, stays ignored: there,
+ * members linked the accounts they had, so a server that still keeps it would shut out everyone with a
+ * password.
+ */
+const ssoOnlyIssuerIn = (settings: Record<string, unknown> | null) => (typeof settings?.sso_only === "string" ? settings.sso_only || null : null);
+
 /** Whether people may join with an address at the email domains, which the account's settings keep as `email_domain_sign_up`: only while the setting is present. */
 const signsUpWithEmailDomainIn = (settings: Record<string, unknown> | null) => isPresent(settings?.email_domain_sign_up);
 
@@ -1728,6 +1757,7 @@ const storedSession = (row: SessionRow): StoredSession => ({
   user: { id: row.user_id, name: row.name },
   administrator: row.administrator === 1,
   guest: row.guest === 1,
+  issuer: row.identity_issuer,
   lastActiveAt: Date.parse(row.last_active_at),
 });
 
@@ -2629,6 +2659,7 @@ const SET_TURNSTILE_KEYS = setSetting("turnstile_keys");
 const SET_HUDDLES = setSetting("huddles");
 const SET_SSO = setSetting("sso");
 const SET_SSO_JOIN = setSetting("sso_join");
+const SET_SSO_ONLY = setSetting("sso_only");
 const SET_ASSISTANT = setSetting("assistant");
 
 /**
@@ -3079,14 +3110,23 @@ const REFUSED_ELSEWHERE = `EXISTS (SELECT 1 FROM identities
 /** Whether `owners` have a password to sign in with, which people without one keep as none or blank. */
 const SIGNS_IN_WITH_PASSWORD = `coalesce(owners.password_digest, '') <> ''`;
 
-/** Whether the keys of the agents `owners` made wait: while the provider refuses them, unless they have a password, another way in. The one place that says so. */
-const HELD_ELSEWHERE = `(${REFUSED_ELSEWHERE} AND NOT ${SIGNS_IN_WITH_PASSWORD})`;
+/** Whether the provider whose issuer is ?3 vouches for `owners`: they have an account there that it hasn't refused, whatever another provider said of them. */
+const VOUCHED_FOR_THERE = `EXISTS (SELECT 1 FROM identities
+      WHERE identities.user_id = owners.id AND identities.issuer = ?3 AND NOT (identities.refresh_token IS NULL AND identities.refresh_failing_since IS NOT NULL))`;
+
+/**
+ * Whether the keys of the agents `owners` made, and the AI apps connected as them, wait, as they have no way in: while the provider refuses
+ * them, unless they have a password, another way in. While single sign-on is the only way in, with the
+ * provider whose issuer is ?3, which is null otherwise, a password isn't one, and they wait unless that
+ * provider vouches for them. The one place that says so.
+ */
+const HELD_ELSEWHERE = `(CASE WHEN ?3 IS NULL THEN ${REFUSED_ELSEWHERE} AND NOT ${SIGNS_IN_WITH_PASSWORD} ELSE NOT ${VOUCHED_FOR_THERE} END)`;
 
 /**
  * Active bot ?2's token, with whether it's in room ?1, and its webhook's URL and when that was saved, if
  * it has one. A personal agent's is the digest of its token, with when it was last used, and it's found
  * only while the person whose it is is active too, so that one suspended for their membership's lapsing
- * answers for nothing meanwhile, and isn't held by the single sign-on provider's refusal (`HELD_ELSEWHERE`).
+ * answers for nothing meanwhile, and isn't left without a way in by the single sign-on provider (`HELD_ELSEWHERE`).
  */
 const ACTIVE_BOT_KEY = `SELECT users.id, users.name, users.bot_token, users.owner_id, users.bot_key_digest, users.bot_key_used_at,
     webhooks.url AS webhook_url, webhooks.updated_at AS webhook_saved_at,
@@ -3869,6 +3909,8 @@ export class WorkspaceStore {
       joinLink: joinsWithLinkIn(settings),
       openSignUp: signsUpOpenlyIn(settings),
       ssoJoin: joinsWithSsoIn(settings),
+      ssoOnly: ssoOnlyIssuerIn(settings) !== null,
+      ssoOnlyIssuer: ssoOnlyIssuerIn(settings),
       emailDomainSignUp: signsUpWithEmailDomainIn(settings),
       emailDomains: emailDomainsIn(settings),
       navigationIcons: navigationIconsIn(settings),
@@ -3914,6 +3956,7 @@ export class WorkspaceStore {
       joinLink,
       openSignUp,
       ssoJoin,
+      ssoOnlyIssuer,
       emailDomainSignUp,
       emailDomains,
       navigationIcons,
@@ -3943,6 +3986,7 @@ export class WorkspaceStore {
       ...(joinLink === undefined ? [] : [statement(SET_JOIN_LINK, JSON.stringify(joinLink), now)]),
       ...(openSignUp === undefined ? [] : [statement(SET_OPEN_SIGN_UP, JSON.stringify(openSignUp), now)]),
       ...(ssoJoin === undefined ? [] : [statement(SET_SSO_JOIN, JSON.stringify(ssoJoin), now)]),
+      ...(ssoOnlyIssuer === undefined ? [] : [statement(SET_SSO_ONLY, JSON.stringify(ssoOnlyIssuer), now)]),
       ...(emailDomainSignUp === undefined ? [] : [statement(SET_EMAIL_DOMAIN_SIGN_UP, JSON.stringify(emailDomainSignUp), now)]),
       ...(emailDomains === undefined ? [] : [statement(SET_EMAIL_DOMAINS, JSON.stringify(emailDomains), now)]),
       ...(navigationIcons === undefined ? [] : [statement(CHANGE_NAVIGATION_ICONS, JSON.stringify(navigationIconsPatch(navigationIcons)), now)]),
@@ -4166,6 +4210,28 @@ export class WorkspaceStore {
   /** The statement that keeps the refresh token `kept` has for `account`, if it has one, to ask the provider with when it's due. */
   private keepingRefresh(account: LinkedAccount, kept: SignInKept): Statement[] {
     return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [];
+  }
+
+  /** The ids of the sessions that an account at `issuer` didn't sign in. */
+  async sessionsOtherwise(issuer: string): Promise<string[]> {
+    return (await this.db.all<{ id: string }>(`SELECT sessions.id FROM sessions WHERE ${SIGNED_IN_OTHERWISE}`, issuer)).map(({ id }) => id);
+  }
+
+  /**
+   * Makes the single sign-on provider `issuer` the only way in, recording when, and in the same
+   * transaction ends every session it didn't start, queuing closing their sockets with `code` in every
+   * room their people are in, due at `dueAt`, and forgets the push subscriptions of whoever that leaves
+   * without one.
+   */
+  async signInOnlyWith(issuer: string, code: CloseCode, dueAt: number, now: string): Promise<LoggedOutSessions> {
+    const [, queued, , ended] = await this.db.batch([
+      statement(SET_SSO_ONLY, JSON.stringify(issuer), now),
+      // Before the sessions go, which each finds what it does by.
+      statement(QUEUE_OTHERWISE_REVOCATIONS, issuer, SESSION_TAG_PREFIX, code, dueAt),
+      statement(FORGET_OTHERWISE_PUSHES, issuer),
+      statement(END_OTHERWISE_SESSIONS, issuer),
+    ]);
+    return { ended: (ended as Array<{ id: string; user_id: UserId }>).map((row) => ({ id: row.id, userId: row.user_id })), queued: queued!.length > 0 };
   }
 
   /** The people with sessions a back-channel logout from `issuer` ends (`endLoggedOutSessions`), as it names them. */
@@ -5452,8 +5518,17 @@ export class WorkspaceStore {
     return bots.map((row) => storedBot(row, (roomsOf.get(row.id) ?? []).map(({ id, name }) => ({ id, name }))));
   }
 
-  /** The active bot `botId`, with its token, whether it's in room `roomId` and its webhook, or null unless it's one. */
-  async activeBotKey(botId: UserId, roomId: RoomId): Promise<BotKey | null> {
+  /** Whether what acts as the person `userId` waits, as their agents' keys do (`HELD_ELSEWHERE`), by the provider `onlyIssuer`, as `activeBotKey` has it. */
+  async isHeldElsewhere(userId: UserId, onlyIssuer: string | null): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM users AS owners WHERE owners.id = ?1 AND ?2 IS NULL AND ${HELD_ELSEWHERE}`, userId, null, onlyIssuer)).length > 0;
+  }
+
+  /**
+   * The active bot `botId`, with its token, whether it's in room `roomId` and its webhook, or null unless
+   * it's one, or its key waits for its person (`HELD_ELSEWHERE`), who signs in only with the provider
+   * `onlyIssuer`, unless that's null.
+   */
+  async activeBotKey(botId: UserId, roomId: RoomId, onlyIssuer: string | null): Promise<BotKey | null> {
     const [row] = await this.db.all<
       User & {
         bot_token: string | null;
@@ -5464,7 +5539,7 @@ export class WorkspaceStore {
         webhook_saved_at: string | null;
         member: number;
       }
-    >(ACTIVE_BOT_KEY, roomId, botId);
+    >(ACTIVE_BOT_KEY, roomId, botId, onlyIssuer);
     if (!row) return null;
     const webhook = row.webhook_url === null || row.webhook_saved_at === null ? null : { url: row.webhook_url, savedAt: row.webhook_saved_at };
     const personal = row.owner_id === null ? null : { digest: row.bot_key_digest, usedAt: row.bot_key_used_at };

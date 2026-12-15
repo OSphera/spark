@@ -12,7 +12,7 @@ name: Preview
 # repository variables, if set, are the name and email address its Set up Ember form suggests in place
 # of Kevin Rose's. SSO_ISSUER, SSO_CLIENT_ID and SSO_CLIENT_SECRET repository secrets, if set, are a single sign-on
 # provider's issuer and the keys of the app registered there, in place of any an administrator sets up
-# on the Single sign-on card.
+# on the Single sign-on card. An SSO_ONLY repository secret of off turns Single sign-on only off.
 # TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY repository secrets, if set, are a Turnstile widget's
 # keys, with which open sign-up and the forms that email someone check that whoever uses them is a
 # person, in place of any an administrator gave in Set up Turnstile, and a RESEND_API_KEY repository
@@ -79,6 +79,8 @@ jobs:
           SSO_ISSUER: ${{ secrets.SSO_ISSUER }}
           SSO_CLIENT_ID: ${{ secrets.SSO_CLIENT_ID }}
           SSO_CLIENT_SECRET: ${{ secrets.SSO_CLIENT_SECRET }}
+          # Optional: off turns Single sign-on only off, the way back in when nobody can sign in with the provider.
+          SSO_ONLY: ${{ secrets.SSO_ONLY }}
           # Optional: a Turnstile widget's keys, in place of any given in Set up Turnstile, for open sign-up to check that whoever signs up is a person.
           TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}

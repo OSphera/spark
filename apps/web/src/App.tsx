@@ -60,6 +60,7 @@ const isSameAccount = (a: Account, b: Account) =>
   a.joinLink === b.joinLink &&
   a.openSignUp === b.openSignUp &&
   a.ssoJoin === b.ssoJoin &&
+  a.ssoOnly === b.ssoOnly &&
   a.emailDomainSignUp === b.emailDomainSignUp &&
   a.emailDomains.length === b.emailDomains.length &&
   a.emailDomains.every((domain, index) => domain === b.emailDomains[index]) &&
