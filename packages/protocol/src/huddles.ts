@@ -158,6 +158,18 @@ export type HuddleSticker = (typeof HUDDLE_STICKERS)[number];
 /** The most characters a reaction's emoji has, as a string counts them: the longest there is, two people kissing, each with a skin tone, has 15. */
 export const MAX_REACTION_LENGTH = 16;
 
+/**
+ * The most characters a caption has: more than anyone says in the eight seconds a tab captions at a
+ * time, which is some thirty words.
+ */
+export const MAX_CAPTION_LENGTH = 400;
+
+/**
+ * What a message is marked as sent by (`Message.sentVia`) when it's what its creator said in a huddle,
+ * as their own tab captioned it, which the room wrote in the huddle's thread: nothing they typed.
+ */
+export const CAPTIONS_VIA = "captions";
+
 /** What a huddle closes a socket with, besides the codes a room closes one with (`CloseCode`). None is one to connect again after. */
 export const HuddleCloseCode = {
   /** The huddle has as many people as one takes. */
@@ -256,6 +268,11 @@ export interface HuddlePerson {
    * lost on the way, or a round trip to the SFU takes a second or more.
    */
   unstable?: true;
+  /**
+   * Set while their tab captions what they say, for everyone in the huddle to read, and for the
+   * huddle's thread to keep: their own computer turns their voice into words, and the words alone leave it.
+   */
+  captioned?: true;
 }
 
 /**
@@ -397,6 +414,24 @@ export type HuddleClientFrame =
    * nothing of the rest.
    */
   | { type: "huddle.react"; emoji: string }
+  /** The tab captions what its person says from now, which the others see on their tile, or no longer does. */
+  | { type: "huddle.captions"; on: boolean }
+  /**
+   * What the tab's person is saying, as their own computer heard it, which everyone else in the huddle
+   * reads for a moment, as `huddle.captioned` tells them. `line` numbers the phrase it's of, counted up
+   * by the tab: while they speak the tab says the phrase so far again and again, each time in place of
+   * what it said of that line before, and once they pause, the whole of it, as `final`. The room tells
+   * of them only while the tab has said it captions (`huddle.captions`), and of only so many of a
+   * tab's in a while. It keeps the whole phrases, in the huddle's thread, as replies in their person's
+   * name marked `CAPTIONS_VIA`, and nothing of a phrase while it's said.
+   */
+  | { type: "huddle.caption"; line: number; text: string; final?: true }
+  /**
+   * The person asks everyone else in the huddle to have their tabs caption them too, so that its thread
+   * has what each of them says, as `huddle.captions.asked` tells them. Only someone whose own tab
+   * captions them asks, and the room tells of only so many of a tab's asks in a while.
+   */
+  | { type: "huddle.captions.ask" }
   | { type: "ping" };
 
 /** What a tab hears on its huddle's socket. */
@@ -421,6 +456,10 @@ export type HuddleServerFrame =
   | { type: "huddle.left"; userId: UserId }
   /** Someone in the huddle reacted with an emoji, which shows over the people in it for a moment. */
   | { type: "huddle.reacted"; userId: UserId; emoji: string }
+  /** What someone else in the huddle is saying, as their own tab captions it: the text of their phrase `line` now, in place of any the tab has of that line, and whether that's the whole of it. */
+  | { type: "huddle.captioned"; userId: UserId; line: number; text: string; final?: true }
+  /** Someone else in the huddle, who's captioned, asks everyone to be: a tab that could caption its person and doesn't offers to. */
+  | { type: "huddle.captions.asked"; userId: UserId }
   /** The SFU's answer to the offer the tab published its `kind` with. */
   | { type: "huddle.published"; kind: HuddleTrackKind; sdp: string }
   /**
@@ -544,6 +583,12 @@ const ONE_EMOJI =
 /** The emoji a `huddle.react` reacts with, or null when it isn't one emoji. */
 const reactionOf = (value: unknown): string | null => (typeof value === "string" && value.length <= MAX_REACTION_LENGTH && ONE_EMOJI.test(value) ? value : null);
 
+/** The phrase a `huddle.caption` is of, by its number, or null when it can't be one: a whole number from 0 up. */
+const captionLineOf = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+/** The text a `huddle.caption` gives of its phrase, or null when it can't be one. It can be empty, as when a phrase turns out to have had no words in it. */
+const captionTextOf = (value: unknown): string | null => (typeof value === "string" && value.length <= MAX_CAPTION_LENGTH ? value : null);
+
 /** Whether `value` is something a frame says only when it's so: `true`, or left out. */
 const isSaidOrNot = (value: unknown): value is true | undefined => value === undefined || value === true;
 
@@ -638,6 +683,15 @@ export function parseHuddleClientFrame(raw: string): HuddleClientFrame | null {
     case "huddle.react": {
       const emoji = reactionOf(frame.emoji);
       return emoji !== null ? { type: "huddle.react", emoji } : null;
+    }
+    case "huddle.captions":
+      return typeof frame.on === "boolean" ? { type: "huddle.captions", on: frame.on } : null;
+    case "huddle.captions.ask":
+      return { type: "huddle.captions.ask" };
+    case "huddle.caption": {
+      const [line, text] = [captionLineOf(frame.line), captionTextOf(frame.text)];
+      if (line === null || text === null || !isSaidOrNot(frame.final)) return null;
+      return { type: "huddle.caption", line, text, ...(frame.final && { final: true as const }) };
     }
     case "ping":
       return { type: "ping" };

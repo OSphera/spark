@@ -34,6 +34,7 @@ import type { InvitationPush } from "../workspace-store";
 import type { HuddleNow, ResumedHuddle } from "./message";
 import { relayServers } from "./relay";
 import { acceptAnswer, closeTracks, publishTracks, pullTracks, resizeTracks, SfuError, startSession, TRACKS_PER_REQUEST, type HuddleApp, type Pulled, type SfuApp } from "./sfu";
+import { Transcript, type Turn } from "./transcript";
 
 // A room's huddle, which the room's Durable Object keeps beside its own sockets (src/chat-room.ts): who's
 // in it, and what each of them publishes and receives at Cloudflare's Realtime SFU, which carries what
@@ -74,6 +75,14 @@ import { acceptAnswer, closeTracks, publishTracks, pullTracks, resizeTracks, Sfu
 // and says, and the others' tabs mark on their tile. A reaction is kept nowhere: the room tells
 // everyone in the huddle of it as it comes, and it's gone.
 //
+// Whether someone's tab captions what they say is in their socket's attachment too, and the others see
+// it on their tile. The captions themselves are words their own computer made of their voice, which
+// come a couple of times a second while they speak: the room passes each to the others as it comes,
+// counts them in memory alone, and writes nothing of a phrase while it's said. Each whole phrase goes
+// into its person's turn of the huddle's transcript (./transcript.ts), which the room writes in the
+// huddle's thread. The latest captions are held in memory besides, while the huddle goes on, for a bot
+// in the room that asks what's being said now (`heard`), as an agent following the huddle does.
+//
 // The room keeps a message of each huddle among its own (./message.ts), which it brings in step as
 // people join and leave: the huddle tells it that they have, and what it is now. The huddle gives the
 // message its id as it starts, and tells it to everyone it welcomes, whose tabs show the message's
@@ -108,6 +117,36 @@ const MINUTE_MS = 60_000;
 /** How many of a tab's reactions the room tells the huddle of in ten seconds: everyone in it hears of each. */
 export const REACTIONS_IN_TEN_SECONDS = 20;
 const TEN_SECONDS_MS = 10_000;
+
+/**
+ * How many of a tab's captions the room passes on in ten seconds: a tab says a phrase so far twice a
+ * second while its person speaks, and the whole of it at each pause, which is half as many as this.
+ */
+export const CAPTIONS_IN_TEN_SECONDS = 60;
+
+/** How many captions the room holds in memory for a bot that asks what's being said: the latest, each phrase once, as it last read. */
+export const CAPTIONS_HELD = 200;
+
+/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the whole phrase, and when it came. */
+export interface HeldCaption {
+  seq: number;
+  userId: UserId;
+  line: number;
+  text: string;
+  final: boolean;
+  at: string;
+}
+
+/** A huddle as a bot in its room hears it: when it started, its message, whose thread keeps what's said, who's in it, and the captions held that came after the one it names. */
+export interface HuddleHeard {
+  startedAt: string;
+  messageId?: string;
+  people: Array<{ user: User; muted: boolean; captioned: boolean }>;
+  captions: HeldCaption[];
+}
+
+/** How often a tab's person may ask everyone in the huddle to be captioned in a minute: everyone in it hears of each. */
+export const CAPTION_ASKS_A_MINUTE = 3;
 
 /**
  * The most people one check takes out for being unheard. The SFU is asked about each of them once for
@@ -296,6 +335,8 @@ export interface HuddleAttachment {
   sticker?: HuddleSticker;
   /** Set while the tab says its connection is unstable. A tab they move to starts steady, until it says otherwise. */
   unstable?: true;
+  /** Set while the tab says it captions what its person says. A tab they move to starts without, until it says so. */
+  captioned?: true;
   /** The SFU app the tab's connections are with: a huddle runs through one. */
   appId: string;
   /** The pair that carries the voices: the tab's microphone, and everyone else's. */
@@ -358,7 +399,7 @@ const changeConnections = (ws: WebSocket, kind: HuddleTrackKind, changed: (conne
 /** Whether the others can receive what a tab publishes: its sending connection has connected. */
 const isConnected = (publishing: Publishing | undefined) => publishing?.connectedAt !== undefined;
 
-const personOf = ({ user, muted, sticker, unstable, publishing, cameras, screens }: HuddleAttachment): HuddlePerson => ({
+const personOf = ({ user, muted, sticker, unstable, captioned, publishing, cameras, screens }: HuddleAttachment): HuddlePerson => ({
   user,
   muted,
   audio: isConnected(publishing),
@@ -366,6 +407,7 @@ const personOf = ({ user, muted, sticker, unstable, publishing, cameras, screens
   screen: isConnected(screens?.publishing),
   ...(sticker && { sticker }),
   ...(unstable && { unstable }),
+  ...(captioned && { captioned }),
 });
 
 const midsOf = (tracks: Array<{ mid: string }>) => tracks.map(({ mid }) => mid);
@@ -433,6 +475,15 @@ export class Huddle {
   /** What each socket's frames for its sending connections wait behind, and those for its receiving connections. */
   private readonly sending = noLines();
   private readonly receiving = noLines();
+  /** How many captions of each socket's the room has passed on in the ten seconds that started at `since`, once it has passed one on. */
+  private readonly captioning = new WeakMap<WebSocket, Tally>();
+  /** How often each socket's person has asked everyone to be captioned in the minute that started at `since`, once they have. */
+  private readonly asking = new WeakMap<WebSocket, Tally>();
+  /** What's been said that the huddle's thread doesn't have yet. */
+  private readonly transcript: Transcript;
+  /** The latest captions, the oldest first, for a bot that asks what's being said, and the number the last of them had. */
+  private held: HeldCaption[] = [];
+  private heldSeq = 0;
   /** The tracks the SFU didn't close, once read from the object's storage. */
   private kept: Promise<Unclosed[]> | null = null;
   /** The room whose huddle the Workspace has heard of, and not yet the end of, once read from the object's storage. */
@@ -455,7 +506,11 @@ export class Huddle {
      * left it, once the room's events before it are done: whoever leaves again before then was in it.
      */
     private readonly changed: (now: HuddleNow | null) => Promise<unknown>,
-  ) {}
+    /** Keeps a turn of the huddle's transcript in its thread, once the room's events before it are done. */
+    transcribe: (turn: Turn) => void,
+  ) {
+    this.transcript = new Transcript(transcribe);
+  }
 
   /** Whether `ws` is one of the huddle's sockets, rather than one of the room's own. */
   has(ws: WebSocket): boolean {
@@ -566,6 +621,12 @@ export class Huddle {
         return this.showConnection(ws, frame.unstable);
       case "huddle.react":
         return this.react(ws, frame.emoji);
+      case "huddle.captions":
+        return this.showCaptioned(ws, frame.on);
+      case "huddle.caption":
+        return this.caption(ws, frame.line, frame.text, frame.final === true);
+      case "huddle.captions.ask":
+        return this.askForCaptions(ws);
     }
   }
 
@@ -573,6 +634,7 @@ export class Huddle {
   left(ws: WebSocket): void {
     const attachment = attachmentOf(ws);
     if (attachment.revoked) return;
+    this.transcript.end(attachment.user.id);
     this.broadcast({ type: "huddle.left", userId: attachment.user.id }, ws);
     this.ctx.waitUntil(this.cutOff(ws, attachment));
     this.reportSoon();
@@ -712,6 +774,75 @@ export class Huddle {
     if (!reacting) return;
     const { user } = change(ws, (attachment) => ({ ...attachment, reacting }));
     this.broadcast({ type: "huddle.reacted", userId: user.id, emoji });
+  }
+
+  /** Tells the others that `ws`'s tab captions what its person says now, or no longer does. */
+  private showCaptioned(ws: WebSocket, captioned: boolean): void {
+    if ((attachmentOf(ws).captioned ?? false) === captioned) return;
+    if (!captioned) {
+      this.captioning.delete(ws);
+      this.transcript.end(attachmentOf(ws).user.id);
+    }
+    this.broadcast({ type: "huddle.changed", person: personOf(change(ws, ({ captioned: _, ...attachment }) => ({ ...attachment, ...(captioned && { captioned }) }))) }, ws);
+  }
+
+  /**
+   * Passes what `ws`'s person is saying to everyone else in the huddle, as their tab captioned it, and
+   * takes a whole phrase into their turn of the transcript. Only from a tab the others see is captioning, so nobody's words are passed on
+   * without their tile saying so. Past as many as the room passes on in ten seconds, a tab's captions
+   * go unpassed, and it's told nothing of that. They're counted in memory, which a caption leaves the
+   * socket's attachment unwritten for: a room that sleeps between two starts the count again.
+   */
+  private caption(ws: WebSocket, line: number, text: string, final: boolean): void {
+    const { user, captioned, roomId, messageId } = attachmentOf(ws);
+    if (!captioned) return;
+    const captioning = oneMore(this.captioning.get(ws), Date.now(), TEN_SECONDS_MS, CAPTIONS_IN_TEN_SECONDS);
+    if (!captioning) return;
+    this.captioning.set(ws, captioning);
+    this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
+    this.hold(user.id, line, text, final);
+    if (final && text.trim() !== "" && messageId !== undefined) this.transcript.said(user, roomId, messageId, text.trim());
+  }
+
+  /**
+   * Holds a caption for a bot that asks what's being said, in place of what was held of its phrase, as
+   * the last of those held. Its number is the time it came, or one more than the last, so that the
+   * numbers go on from where they were when the room's object has come back since.
+   */
+  private hold(userId: UserId, line: number, text: string, final: boolean): void {
+    const now = Date.now();
+    this.heldSeq = Math.max(this.heldSeq + 1, now);
+    const others = this.held.filter((caption) => caption.userId !== userId || caption.line !== line);
+    this.held = [...others, { seq: this.heldSeq, userId, line, text, final, at: new Date(now).toISOString() }].slice(-CAPTIONS_HELD);
+  }
+
+  /**
+   * The huddle as a bot in the room hears it, with the captions held that came, or changed, after the
+   * one numbered `after`, or all of them, or null with nobody in a huddle here, when nothing is held either.
+   */
+  heard(after = 0): HuddleHeard | null {
+    const members = this.members();
+    const first = members[0]?.attachment;
+    if (!first) {
+      this.held = [];
+      return null;
+    }
+    const { startedAt, messageId } = first;
+    const people = members.map(({ attachment: { user, muted, captioned } }) => ({ user, muted, captioned: captioned === true }));
+    return { startedAt, ...(messageId !== undefined && { messageId }), people, captions: this.held.filter(({ seq }) => seq > after) };
+  }
+
+  /**
+   * Tells everyone else in the huddle that `ws`'s person asks them to be captioned too, as they are:
+   * someone who isn't asks nobody. Past as often as a tab may ask in a minute, its asks go untold.
+   */
+  private askForCaptions(ws: WebSocket): void {
+    const { user, captioned } = attachmentOf(ws);
+    if (!captioned) return;
+    const asking = oneMore(this.asking.get(ws), Date.now(), MINUTE_MS, CAPTION_ASKS_A_MINUTE);
+    if (!asking) return;
+    this.asking.set(ws, asking);
+    this.broadcast({ type: "huddle.captions.asked", userId: user.id }, ws);
   }
 
   /**
@@ -1092,6 +1223,8 @@ export class Huddle {
   private close(socket: WebSocket, code: CloseCode | HuddleCloseCode | typeof TOO_LARGE, cut = true): HuddleAttachment | null {
     if (socket.readyState !== WebSocket.OPEN) return null;
     const attachment = change(socket, (attachment) => ({ ...attachment, revoked: true }));
+    // Whoever the room takes out itself, as someone who lost the room, leaves nothing more in its thread.
+    this.transcript.drop(attachment.user.id);
     socket.close(code, CLOSE_REASONS[code]);
     if (cut) this.ctx.waitUntil(this.cutOff(socket, attachment));
     return attachment;

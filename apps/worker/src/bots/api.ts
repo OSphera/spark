@@ -62,6 +62,8 @@ const KEYLESS_MESSAGES = /^\/bot\/rooms\/([^/.]+)\/messages(?:\.json)?$/;
 const KEYLESS_MESSAGE = /^\/bot\/rooms\/([^/.]+)\/messages\/([^/.]+)(?:\.json)?$/;
 const KEYLESS_BOOSTS = /^\/bot\/rooms\/([^/.]+)\/messages\/([^/.]+)\/boosts(?:\.json)?$/;
 const KEYLESS_BOOST = /^\/bot\/rooms\/([^/.]+)\/messages\/([^/.]+)\/boosts\/([^/.]+)(?:\.json)?$/;
+/** The huddle going on in a room, and what's being said in it, which only a key in an `Authorization` header reads. */
+const BOT_HUDDLE = /^\/bot\/rooms\/([^/.]+)\/huddle(?:\.json)?$/;
 /** The rooms a bot is in, which only a key in an `Authorization` header lists. */
 const BOT_ROOMS = /^\/bot\/rooms(?:\.json)?$/;
 
@@ -132,6 +134,8 @@ function keylessAction(request: Request, env: Env, pathname: string): (() => Pro
   const boost = pathname.match(KEYLESS_BOOST);
   if (boost && method === "DELETE") return () => deleteBoost(env, boost[1]!, key(), boost[2]!, boost[3]!);
   if (BOT_ROOMS.test(pathname) && method === "GET") return () => listBotRooms(request, env);
+  const huddle = pathname.match(BOT_HUDDLE);
+  if (huddle && method === "GET") return () => readHuddle(request, env, huddle[1]!, key());
   return null;
 }
 
@@ -140,7 +144,7 @@ export function isKeylessBotRequest({ method }: Request, pathname: string): bool
   if (KEYLESS_MESSAGES.test(pathname)) return method === "POST" || method === "GET" || method === "HEAD";
   if (KEYLESS_MESSAGE.test(pathname)) return method === "PUT" || method === "PATCH" || method === "DELETE";
   if (KEYLESS_BOOSTS.test(pathname)) return method === "POST";
-  if (BOT_ROOMS.test(pathname)) return method === "GET";
+  if (BOT_ROOMS.test(pathname) || BOT_HUDDLE.test(pathname)) return method === "GET";
   return KEYLESS_BOOST.test(pathname) && method === "DELETE";
 }
 
@@ -574,6 +578,33 @@ async function listThread(request: Request, env: Env, roomId: RoomId, access: Bo
   if (isFresh(request, etag)) return new Response(null, { status: 304, headers });
   headers.set("Content-Type", JSON_TYPE);
   return new Response(request.method === "HEAD" ? null : body, { headers });
+}
+
+/**
+ * `GET /bot/rooms/<room id>/huddle`, with the key in `Authorization`: the huddle going on in the room,
+ * for a bot that's in the room to follow as it's said. `huddle` is null with none, and otherwise when it
+ * started, the id of its message, whose thread keeps what was said (`?thread=`), and who's in it, each
+ * with whether they're muted and whether their own tab captions them. `captions` are what those tabs
+ * caption, the oldest first: each a phrase of someone's, by its `line`, as it reads now, which changes
+ * while the phrase is said, until it's `final`. Each has a `seq`, which counts up with every caption
+ * and every change to one, so a bot that asks again with `?after=<the last seq it read>` is answered
+ * only what has come or changed since. The room holds the latest 200, in memory, while the huddle
+ * goes on, so the answer is never kept: the thread is the record.
+ */
+async function readHuddle(request: Request, env: Env, roomId: RoomId, key: string): Promise<Response> {
+  const access = await botIn(env, roomId, key);
+  if (access instanceof Response) return access;
+  const after = Number(present(urlOf(request).searchParams.get("after")) ?? 0);
+  const heard = await env.CHAT_ROOM.getByName(roomId).botHuddle(roomId, Number.isFinite(after) ? after : 0);
+  const headers = { "Cache-Control": "no-store" };
+  if (!heard) return Response.json({ huddle: null, captions: [] }, { headers });
+  const huddle = {
+    started_at: heard.startedAt,
+    message_id: heard.messageId ?? null,
+    people: heard.people.map(({ user, muted, captioned }) => ({ id: user.id, name: user.name, muted, captioned })),
+  };
+  const captions = heard.captions.map(({ seq, userId, line, text, final, at }) => ({ seq, user_id: userId, line, text, final, at }));
+  return Response.json({ huddle, captions }, { headers });
 }
 
 /** `value` as the bot API writes JSON, answered with `status` as Rack::ETag sends a 200 or 201: with its ETag. */

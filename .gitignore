@@ -14,3 +14,6 @@ apps/desktop/release/
 
 # What `pnpm run deploy` deploys a Worker on DO SQLite from, beside its wrangler config, while it deploys.
 *.deploy.json
+
+# What a huddle's captions run on, which the build fetches (apps/web/caption-files.ts).
+apps/web/.captions/

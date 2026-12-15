@@ -4,7 +4,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HUDDLE_HEADER, type ChatRoom } from "../src/chat-room";
 import type { Env } from "../src/env";
-import { APP_KEPT_MS, HUDDLE_CHECK_MS, HUDDLE_SILENT_MS, HUDDLE_TAG, NO_OFFER, PUBLICATION_SETTLES_MS, REACTIONS_IN_TEN_SECONDS, TOO_FAST, type Huddle, type HuddleAttachment } from "../src/huddles/room";
+import { APP_KEPT_MS, CAPTION_ASKS_A_MINUTE, CAPTIONS_IN_TEN_SECONDS, HUDDLE_CHECK_MS, HUDDLE_SILENT_MS, HUDDLE_TAG, NO_OFFER, PUBLICATION_SETTLES_MS, REACTIONS_IN_TEN_SECONDS, TOO_FAST, type Huddle, type HuddleAttachment } from "../src/huddles/room";
 import { REVOCATIONS_KEPT_MS, sessionTag } from "../src/revocations";
 import { MAX_ROOM_FRAME_SIZE } from "../src/sockets";
 import { viewersOf } from "../src/viewing";
@@ -437,6 +437,62 @@ describe("A room's huddle", () => {
     expect([adas.pending("huddle.changed"), graces.pending("huddle.changed")]).toEqual([[], []]);
   });
 
+  it("tells the others when someone's tab captions what they say, and passes its captions to them alone, of only so many in ten seconds, keeping none", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("captions");
+    const grace = await signIn("Grace");
+    const adas = await welcomed(room, ada);
+    const graces = await welcomed(room, grace);
+    const captioned = (line: number, text: string, final?: true) => ({ type: "huddle.captioned", userId: ada.user.id, line, text, ...(final && { final }) });
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+
+    // A caption from a tab that hasn't said it captions goes nowhere, so nobody's words are passed on without their tile saying so.
+    adas.send({ type: "huddle.caption", line: 0, text: "Unheard" });
+    adas.send({ type: "huddle.captions", on: true });
+    expect(await graces.next("huddle.changed")).toEqual({ type: "huddle.changed", person: person(ada, { captioned: true }) });
+    // Said again, it changes nothing.
+    adas.send({ type: "huddle.captions", on: true });
+
+    adas.send({ type: "huddle.caption", line: 1, text: "Ask not" });
+    adas.send({ type: "huddle.caption", line: 1, text: "Ask not what your country can do for you.", final: true });
+    expect(await graces.next("huddle.captioned")).toEqual(captioned(1, "Ask not"));
+    expect(await graces.next("huddle.captioned")).toEqual(captioned(1, "Ask not what your country can do for you.", true));
+    // Whoever joins is welcomed with who's captioned, and hears nothing of what was said before.
+    const linus = await signIn("Linus");
+    const linuses = await joinHuddle(room, linus);
+    expect((await linuses.next("huddle.welcome")).people).toEqual([person(ada, { captioned: true }), person(grace), person(linus)]);
+
+    for (let nth = 2; nth < CAPTIONS_IN_TEN_SECONDS; nth++) adas.send({ type: "huddle.caption", line: 2, text: `${nth}` });
+    for (let nth = 2; nth < CAPTIONS_IN_TEN_SECONDS; nth++) expect(await graces.next("huddle.captioned")).toEqual(captioned(2, `${nth}`));
+    // The next goes unpassed, and her tab is told nothing of it, until its ten seconds are over.
+    adas.send({ type: "huddle.caption", line: 3, text: "Too many" });
+    await reached(adas);
+    vi.setSystemTime(start + 10_000);
+    adas.send({ type: "huddle.caption", line: 4, text: "Heard again" });
+    expect(await graces.next("huddle.captioned")).toEqual(captioned(4, "Heard again"));
+    // Linus hears them from when he joined, as Grace does.
+    expect(await linuses.next("huddle.captioned")).toEqual(captioned(2, "2"));
+    // Her own tab hears none of them, having them already, and a caption is nowhere in what the room remembers.
+    expect([adas.pending("huddle.captioned"), adas.pending("error")]).toEqual([[], []]);
+    expect(JSON.stringify(await remembered(room))).not.toMatch(/Ask not|Heard again/);
+
+    // She asks the others to be captioned too, which they hear, and she doesn't, as often as a tab may in a minute.
+    for (let nth = 0; nth <= CAPTION_ASKS_A_MINUTE; nth++) adas.send({ type: "huddle.captions.ask" });
+    for (let nth = 0; nth < CAPTION_ASKS_A_MINUTE; nth++) expect(await graces.next("huddle.captions.asked")).toEqual({ type: "huddle.captions.asked", userId: ada.user.id });
+    // Grace, who isn't captioned, asks nobody.
+    graces.send({ type: "huddle.captions.ask" });
+    await reached(adas, graces);
+    expect([adas.pending("huddle.captions.asked"), graces.pending("huddle.captions.asked")]).toEqual([[], []]);
+
+    adas.send({ type: "huddle.captions", on: false });
+    expect(await graces.next("huddle.changed")).toEqual({ type: "huddle.changed", person: person(ada) });
+    adas.send({ type: "huddle.caption", line: 5, text: "Unheard again" });
+    await reached(adas);
+    expect(graces.pending("huddle.captioned")).toEqual([]);
+    expect((await remembered(room)).map(({ captioned }) => captioned)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("refuses a frame it can't read, and closes a socket that sends one larger than a room takes", async () => {
     const { ada, sfu } = await huddlesOn();
     const room = await freshRoom("frames");
@@ -462,6 +518,9 @@ describe("A room's huddle", () => {
       { type: "huddle.react" },
       { type: "huddle.react", emoji: "hello" },
       { type: "huddle.react", emoji: "\u{1F389}\u{1F389}" },
+      { type: "huddle.captions" },
+      { type: "huddle.caption", line: -1, text: "hi" },
+      { type: "huddle.caption", line: 1 },
       { type: "message.create", clientMessageId: "c1", body: "Hello" },
     ];
     for (const frame of unreadable) {

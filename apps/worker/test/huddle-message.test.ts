@@ -1,9 +1,11 @@
 import type { RoomId, SearchResults } from "@ember/protocol";
+import { CAPTIONS_VIA } from "@ember/protocol/huddles";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatRoom } from "../src/chat-room";
 import { HUDDLE_RESUMED_MS, HUDDLE_STARTED } from "../src/huddles/message";
 import { HUDDLE_TAG, type HuddleAttachment } from "../src/huddles/room";
+import { TURN_LENGTH, TURN_PAUSE_MS } from "../src/huddles/transcript";
 import { MessageStore } from "../src/store";
 import { alarmOf, giveKeys, huddlesOn, joinHuddle, kept, OTHER_APP, reached, ring, setUp, welcomed, type HuddleSocket } from "./huddle-support";
 import { api, connect, createRoom, freshDeploy, freshRoom, post, roomSql, roomStub, settle, signIn, workspaceSql, type Session, type Socket } from "./support";
@@ -292,6 +294,117 @@ describe("A huddle's message in its room", () => {
     await reached(again);
     await left(again);
     expect(await otherTab.next("message.deleted")).toMatchObject({ messageId: second.id });
+  });
+
+  it("has in its thread what people said in its huddle, as their tabs captioned it: each whole phrase, in turns, in their name, marked as captions", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("transcript");
+    const grace = await signIn("Grace");
+    const tab = await connect(room, ada);
+    const { socket: adas, message } = await started(room, ada, tab);
+    const graces = await welcomed(room, grace);
+    /** The reply the room's tabs next hear of, and its thread as its message then has it. */
+    const turn = async () => {
+      const { message: reply } = await tab.next("message.created");
+      return { reply, thread: (await tab.next("message.updated")).message.thread };
+    };
+
+    adas.send({ type: "huddle.captions", on: true });
+    graces.send({ type: "huddle.captions", on: true });
+    // A phrase while it's said is kept nowhere, and neither is one that had no words in it.
+    adas.send({ type: "huddle.caption", line: 0, text: "Hello" });
+    adas.send({ type: "huddle.caption", line: 0, text: "Hello there.", final: true });
+    adas.send({ type: "huddle.caption", line: 1, text: " ", final: true });
+    adas.send({ type: "huddle.caption", line: 2, text: "How are <b>you</b>?", final: true });
+    await reached(adas);
+    await heardNoMore(tab);
+
+    // Grace's first phrase ends Ada's turn, which is one reply of hers, as text.
+    graces.send({ type: "huddle.caption", line: 0, text: "Fine, thanks.", final: true });
+    const first = await turn();
+    expect(first.reply).toMatchObject({ parentId: message.id, creator: ada.user, plainText: "Hello there. How are <b>you</b>?", body: "<p>Hello there. How are &lt;b&gt;you&lt;/b&gt;?</p>", sentVia: CAPTIONS_VIA, mentions: [] });
+    expect(first.reply.alsoSent).toBeFalsy();
+    expect(first.thread).toMatchObject({ count: 1 });
+
+    // Hers is written as she stops being captioned, and what Ada says next as she leaves.
+    graces.send({ type: "huddle.captions", on: false });
+    expect((await turn()).reply).toMatchObject({ parentId: message.id, creator: grace.user, plainText: "Fine, thanks.", sentVia: CAPTIONS_VIA });
+    adas.send({ type: "huddle.caption", line: 3, text: "Goodbye.", final: true });
+    await reached(adas);
+    await left(adas);
+    const last = await turn();
+    expect(last.reply).toMatchObject({ creator: ada.user, plainText: "Goodbye." });
+    expect(last.thread).toMatchObject({ count: 3 });
+    await left(graces);
+  });
+
+  it("is followed by a bot in its room, which reads who's in the huddle and what's being said, as it's said, and its thread for the record", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("followed");
+    const added = await api("/api/account/bots", { method: "POST", headers: { Cookie: ada.cookie }, body: JSON.stringify({ name: "Scribe" }) });
+    const { key } = ((await added.json()) as { bot: { key: string } }).bot;
+    const asBot = { Authorization: `Bearer ${key}` };
+    type Heard = { huddle: { started_at: string; message_id: string; people: unknown[] } | null; captions: Array<{ seq: number; user_id: string; line: number; text: string; final: boolean; at: string }> };
+    const hear = async (query = "") => (await (await api(`/bot/rooms/${room}/huddle${query}`, { headers: asBot })).json()) as Heard;
+
+    // No huddle, and nobody without a bot's key.
+    expect(await hear()).toEqual({ huddle: null, captions: [] });
+    expect((await api(`/bot/rooms/${room}/huddle`)).status).toBe(401);
+    expect((await api(`/bot/rooms/${room}/huddle`, { headers: { Authorization: "Bearer 1-nobody" } })).status).toBe(401);
+
+    const tab = await connect(room, ada);
+    const { socket: adas, startedAt, message } = await started(room, ada, tab);
+    adas.send({ type: "huddle.captions", on: true });
+    adas.send({ type: "huddle.caption", line: 0, text: "Hello" });
+    await reached(adas);
+    const first = await hear();
+    expect(first.huddle).toEqual({ started_at: startedAt, message_id: message.id, people: [{ id: ada.user.id, name: ada.user.name, muted: false, captioned: true }] });
+    expect(first.captions).toEqual([{ seq: expect.any(Number) as number, user_id: ada.user.id, line: 0, text: "Hello", final: false, at: expect.any(String) as string }]);
+
+    // A phrase is there once, as it last read, and asked for what came after what it has, the bot is answered only that.
+    adas.send({ type: "huddle.caption", line: 0, text: "Hello there.", final: true });
+    adas.send({ type: "huddle.caption", line: 1, text: "How" });
+    await reached(adas);
+    const next = await hear(`?after=${first.captions[0]!.seq}`);
+    expect(next.captions.map(({ line, text, final }) => [line, text, final])).toEqual([
+      [0, "Hello there.", true],
+      [1, "How", false],
+    ]);
+    expect(next.captions[0]!.seq).toBeGreaterThan(first.captions[0]!.seq);
+    expect((await hear(`?after=${next.captions[1]!.seq}`)).captions).toEqual([]);
+    expect((await hear()).captions).toHaveLength(2);
+
+    // The record is the thread, which the bot reads as any, once the turn is written, marked as captions.
+    adas.send({ type: "huddle.captions", on: false });
+    await tab.next("message.created");
+    const thread = (await (await api(`/bot/rooms/${room}/messages?thread=${message.id}`, { headers: asBot })).json()) as Array<{ body: { plain_text: string }; sent_via?: string }>;
+    expect(thread.at(-1)).toMatchObject({ body: { plain_text: "Hello there." }, sent_via: CAPTIONS_VIA });
+
+    // Once the huddle is over, nothing of it is held.
+    await left(adas);
+    expect(await hear()).toEqual({ huddle: null, captions: [] });
+  });
+
+  it("has a turn in its thread once its person has paused, or has gone on for long enough", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("turns");
+    const tab = await connect(room, ada);
+    const { socket: adas, message } = await started(room, ada, tab);
+    adas.send({ type: "huddle.captions", on: true });
+
+    // As long as a turn gets, it's written at once, and what's said after it is the next.
+    const long = "word ".repeat(TURN_LENGTH / 10).trim();
+    adas.send({ type: "huddle.caption", line: 0, text: long, final: true });
+    await reached(adas);
+    await heardNoMore(tab);
+    adas.send({ type: "huddle.caption", line: 1, text: long, final: true });
+    expect((await tab.next("message.created")).message).toMatchObject({ parentId: message.id, plainText: `${long} ${long}` });
+
+    adas.send({ type: "huddle.caption", line: 2, text: "And then a pause.", final: true });
+    await reached(adas);
+    await sleep(TURN_PAUSE_MS + 500);
+    expect((await tab.next("message.created")).message).toMatchObject({ parentId: message.id, plainText: "And then a pause.", sentVia: CAPTIONS_VIA });
+    await left(adas);
   });
 
   it("stays for a reply in its thread, and for a boost, though nobody joined its huddle", async () => {

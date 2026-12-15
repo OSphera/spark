@@ -35,7 +35,7 @@ import {
   type UserId,
 } from "@ember/protocol";
 import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
-import { parseHuddleSocketParams } from "@ember/protocol/huddles";
+import { CAPTIONS_VIA, parseHuddleSocketParams } from "@ember/protocol/huddles";
 import {
   hasPreview,
   prepareBody,
@@ -95,13 +95,15 @@ import { postClick, postWebhook, WebhookError, webhookPayload, type ClickAnswer,
 import { keptCards } from "./cards";
 import { Courier, ENTRIES_PER_CALL } from "./courier";
 import { openDb, type Db } from "./db";
+import { escapeHtml } from "./encoding";
 import type { Env } from "./env";
 import { attachedFile, Blobs, objectKey, previewKey, type Identified, type RoomBlob, type UploadedPart } from "./files/blobs";
 import type { ImageSize } from "./files/images";
 import { storeArriving, withPreview, type ArrivingFile, type StreamedFile } from "./files/streamed";
 import { NO_STORAGE, type Uploader } from "./files/uploads";
 import { HuddleMessage, type HuddleMessageFrame, type HuddleNow } from "./huddles/message";
-import { Huddle, HUDDLE_CHECK_MS, HUDDLE_TAG } from "./huddles/room";
+import type { Turn } from "./huddles/transcript";
+import { Huddle, HUDDLE_CHECK_MS, HUDDLE_TAG, type HuddleHeard } from "./huddles/room";
 import { base36, sortableId } from "./ids";
 import { pushesInChunks, sendPushes } from "./push/delivery";
 import { urlOf } from "./request-url";
@@ -487,7 +489,7 @@ export class ChatRoom extends DurableObject<Env> {
     super(ctx, env);
     // Heartbeats are answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'));
-    this.huddle = new Huddle(ctx, env, (time) => this.serially(() => this.checkHuddleBy(time)), (pushes) => this.push(pushes), (huddle) => this.serially(() => this.keepHuddleMessage(huddle)));
+    this.huddle = new Huddle(ctx, env, (time) => this.serially(() => this.checkHuddleBy(time)), (pushes) => this.push(pushes), (huddle) => this.serially(() => this.keepHuddleMessage(huddle)), (turn) => this.ctx.waitUntil(this.serially(() => this.keepTurn(turn))));
     this.huddleMessage = new HuddleMessage(ctx.storage);
   }
 
@@ -887,6 +889,14 @@ export class ChatRoom extends DurableObject<Env> {
       const { parent, messages } = await this.storeFor(roomId).thread(parentId, HISTORY_PAGE_SIZE);
       return parent && [parent, ...messages];
     });
+  }
+
+  /**
+   * The huddle going on in room `roomId`, for a bot in the room that follows it: who's in it, and what
+   * their tabs caption of them, as it's said, after the caption `after` numbers. Null with no huddle there.
+   */
+  async botHuddle(roomId: RoomId, after?: number): Promise<HuddleHeard | null> {
+    return this.huddle.now()?.roomId === roomId ? this.huddle.heard(after) : null;
   }
 
   /**
@@ -2813,6 +2823,27 @@ export class ChatRoom extends DurableObject<Env> {
     } catch (error) {
       console.error("Keeping the message of the room's huddle failed:", error instanceof Error ? error.name : "unknown error");
       return false;
+    }
+  }
+
+  /**
+   * Keeps a turn of the huddle's transcript, what someone said in it as their own tab captioned it, as
+   * a reply of theirs in the huddle's thread, marked as captions: posted as a reply is, which notifies
+   * nobody and goes to no bot, and reaches whoever reads the thread, an agent among them. Nothing is
+   * kept of a turn whose thread is gone, as when the huddle's message was deleted, or whose words the
+   * room refuses, as it does a blocked word.
+   */
+  private async keepTurn({ user, roomId, messageId, text }: Turn): Promise<void> {
+    try {
+      if (await this.isDeleted()) return;
+      const store = this.storeFor(roomId);
+      const inThread = await this.inThread(store, messageId, false);
+      if (!inThread) return;
+      const body = await this.prepare(`<p>${escapeHtml(text)}</p>`);
+      if (typeof body === "string") return;
+      await this.create(store, user, crypto.randomUUID(), { ...body, sentVia: CAPTIONS_VIA }, new Date().toISOString(), { kind: "reply", inThread });
+    } catch (error) {
+      console.error("Keeping a turn of the huddle's transcript failed:", error instanceof Error ? error.name : "unknown error");
     }
   }
 

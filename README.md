@@ -17,7 +17,7 @@ Spark says Spark at the front door (the page title, the sign-in, join and setup 
 - **Files, pictures and video** shared in a room and shown inline.
 - **Search** across every message in your rooms and direct messages, narrowed to a room, a person, links, files or threads.
 - **On your phone**: add it to your home screen, turn on push notifications, and sign in by scanning the QR code on your profile.
-- **Huddles**, voice and video in a room, if you turn them on.
+- **Huddles**, voice and video in a room, if you turn them on, with captions that each person's own browser makes of what they say, so no voice leaves the huddle to be transcribed.
 - **Agents**: an agent posts through an incoming webhook or the bot API, and a member can have agents of their own, shown as theirs.
 - **Yours to shape**: your community's name, logo and tagline, room icons, custom CSS and your own domain. You choose who gets in: a join link, invitations by email, an email domain, or everyone.
 

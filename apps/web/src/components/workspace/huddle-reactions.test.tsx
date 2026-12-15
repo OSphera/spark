@@ -32,6 +32,8 @@ const huddle = (changes: Partial<JoinedHuddle> = {}): JoinedHuddle => ({
   muted: false,
   sticker: null,
   unstable: false,
+  captioning: "off",
+  captionsAsked: null,
   microphone: true,
   microphoneId: "",
   speakerId: "",
@@ -53,7 +55,7 @@ function Tools({ joined }: { joined: JoinedHuddle }) {
         {(react) => (
           <div>
             <ReactTool />
-            <MoreTool onReact={react} />
+            <MoreTool huddle={joined} onReact={react} />
           </div>
         )}
       </HuddleReactions>
@@ -63,7 +65,7 @@ function Tools({ joined }: { joined: JoinedHuddle }) {
 
 /** The huddle's reactions and stickers, closed, with what the huddle's controls were asked. */
 function renderTools(joined: JoinedHuddle = huddle()) {
-  const controls = { leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(() => true), setSticker: vi.fn(), react: vi.fn() };
+  const controls = { leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(() => true), setSticker: vi.fn(), react: vi.fn(), setCaptions: vi.fn(), askForCaptions: vi.fn(), declineCaptions: vi.fn() };
   act(() => showHuddle(joined, controls));
   const user = userEvent.setup();
   const view = render(<Tools joined={joined} />);

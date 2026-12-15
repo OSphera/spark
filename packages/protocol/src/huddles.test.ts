@@ -20,6 +20,7 @@ import {
   MAX_HUDDLE_INVITED,
   MAX_HUDDLE_PEOPLE,
   MAX_HUDDLE_SCREENS,
+  MAX_CAPTION_LENGTH,
   MAX_REACTION_LENGTH,
   MAX_SDP_LENGTH,
   parseHuddleClientFrame,
@@ -349,6 +350,24 @@ describe("a huddle's socket", () => {
     expect(read({ type: "huddle.react", emoji: ["\u{1F468}", "\u{1F469}", "\u{1F467}", "\u{1F466}", "\u{1F476}", "\u{1F476}"].join(joiner) })).toBeNull();
   });
 
+  it("reads whether a tab captions what its person says, and each caption, which is a line's number and its text so far", () => {
+    expect(read({ type: "huddle.captions", on: true, userId: "grace" })).toEqual({ type: "huddle.captions", on: true });
+    expect(read({ type: "huddle.captions", on: false })).toEqual({ type: "huddle.captions", on: false });
+    for (const on of [undefined, null, "true", 1, 0]) expect(read({ type: "huddle.captions", on }), JSON.stringify(on)).toBeNull();
+    // And that its person asks the others to be captioned too, which says nothing else.
+    expect(read({ type: "huddle.captions.ask", userId: "grace" })).toEqual({ type: "huddle.captions.ask" });
+
+    expect(read({ type: "huddle.caption", line: 0, text: "Ask not", userId: "grace" })).toEqual({ type: "huddle.caption", line: 0, text: "Ask not" });
+    expect(read({ type: "huddle.caption", line: 7, text: "Ask not what your country can do for you.", final: true })).toEqual({ type: "huddle.caption", line: 7, text: "Ask not what your country can do for you.", final: true });
+    // A phrase that turned out to have no words in it, and one as long as a caption gets.
+    expect(read({ type: "huddle.caption", line: 1, text: "", final: true })).toEqual({ type: "huddle.caption", line: 1, text: "", final: true });
+    expect(read({ type: "huddle.caption", line: 1, text: "a".repeat(MAX_CAPTION_LENGTH) })).not.toBeNull();
+    expect(read({ type: "huddle.caption", line: 1, text: "a".repeat(MAX_CAPTION_LENGTH + 1) })).toBeNull();
+    for (const line of [undefined, null, "1", -1, 1.5, Number.MAX_SAFE_INTEGER + 1, [1]]) expect(read({ type: "huddle.caption", line, text: "hi" }), JSON.stringify(line)).toBeNull();
+    for (const text of [undefined, null, 7, ["hi"]]) expect(read({ type: "huddle.caption", line: 1, text }), JSON.stringify(text)).toBeNull();
+    for (const final of [false, null, "true", 1]) expect(read({ type: "huddle.caption", line: 1, text: "hi", final }), JSON.stringify(final)).toBeNull();
+  });
+
   it("refuses anything else", () => {
     for (const frame of [
       { type: "huddle.listen", fresh: false },
@@ -365,6 +384,7 @@ describe("a huddle's socket", () => {
       { type: "huddle.sticker" },
       { type: "huddle.react" },
       { type: "huddle.reacted", userId: "ada", emoji: "\u{1F389}" },
+      { type: "huddle.captioned", userId: "ada", line: 1, text: "hi" },
       { type: "huddle.leave" },
       { type: "huddle.welcome" },
       { type: "message.create", clientMessageId: "1", body: "<p>hi</p>" },

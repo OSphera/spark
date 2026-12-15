@@ -1,0 +1,6 @@
+# The worker that captions a huddle (src/lib/huddle-caption-worker.ts) hears its person's microphone and
+# runs a speech library, so it has a policy of its own, which a worker goes by in place of its page's:
+# scripts and requests from this origin alone, and WebAssembly, which the speech model runs as. The
+# app's files are served without the Worker, which would have given it none.
+/assets/huddle-caption-worker-*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; report-uri /csp-report

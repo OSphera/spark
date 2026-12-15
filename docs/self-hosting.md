@@ -669,6 +669,57 @@ sticker and each reaction as it shows: "Sam Rivera: Hand raised", "Sam Rivera re
 Neither makes a sound or is kept anywhere, the huddle's bar shows no more of them than your own
 sticker on its button, and the room passes on twenty reactions from one tab in ten seconds at most.
 
+Captions, the CC button after React, has your own computer write down what you say, for everyone in
+the huddle to read, and for the huddle's thread to keep. Each person turns on their own: a speech
+model runs in your browser, on your microphone alone, and only the words it makes leave your
+computer, by the huddle's own connection to the room. So nobody's voice goes anywhere it didn't go
+already, and nothing is sent to a transcription service. Your tile shows CC beside your name for as
+long as you're captioned, on everyone's screen. What you say shows under the people in the huddle,
+by your name, for six seconds, three lines at most: while you speak, the words so far, which change
+as the model hears more of the phrase, and once you pause, the whole phrase. The captions are
+English only, and they're a small model's, so they get words wrong, more often with several people
+talking or with unusual names.
+
+The huddle's thread is its transcript. The room writes what each captioned person says there, as
+replies in their name marked "via captions": a turn to a reply, which is what they said until they
+paused for five seconds, someone else spoke, or it came to 600 characters. Only whole phrases are
+written, never the words that changed while a phrase was said. So turning captions on means what
+you say is kept, in the room, for everyone in it to read, during the huddle and after, as the
+button says when you point at it. A turn is yours as any message is: you can edit it or delete it,
+search finds it, and a download of the room has it. It notifies nobody. Whoever isn't captioned
+isn't in the transcript, so someone who is can ask the rest: Ask everyone to turn on captions shows
+under the people once your own are on while someone else's aren't, and each of the others is then
+offered Caption what I say, to take up or not. A browser remembers that you had captions on, and
+your next huddle there starts with them, until you turn them off.
+
+An agent in the room reads the transcript as it reads any thread, with the bot API's
+`GET /bot/rooms/<room id>/messages?thread=<the huddle's message id>`, where a turn has
+`"sent_via": "captions"`. One that follows a huddle as it happens asks
+`GET /bot/rooms/<room id>/huddle`, which says who's in the huddle and what's being captioned, word by
+word ([the bot API](bot-api.md#following-a-huddle) has the details).
+
+The first time you turn captions on, your browser downloads the model from Ember itself, about 35
+MB, which the huddle counts off, and keeps it as it keeps any file, so they start sooner after
+that. Captioning took about half of one processor core while someone spoke, on the fast laptop it
+was measured on. A
+computer that can't keep up with reading a phrase while it's said shows each phrase after its pause
+instead, and one that can't keep up with that turns your captions off and tells you so. There's no
+other way to be captioned yet: a server that would caption whoever's computer can't is planned, and
+not built, since it would send their voice out of the huddle, which is a different promise from this
+one. A phone has captions in More's menu. The button is there only in a browser that can run the
+model: one with WebAssembly, workers and an audio worklet.
+
+The model is Moonshine's tiny one (Useful Sensors, MIT license), run by transformers.js (Apache
+2.0) on ONNX Runtime Web (MIT). They aren't in Ember's repository: `pnpm build` fetches them the first
+time, about 60 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
+SHA-256 (`apps/web/caption-files.ts`), and puts them under `/captions/` in the built app, so your
+Ember serves them and browsers ask nobody else. A build that can't fetch them says so and leaves
+captions out, and so does one with `SPARK_CAPTIONS=off` in its environment. If you keep a wrangler
+config of your own, add `"!/captions/*"` to its `run_worker_first`, as `wrangler.jsonc` has it, so
+the files are served without the Worker; without it they're still served, through it. The room
+passes on sixty captions from one tab in ten seconds at most, and holds the latest 200 in memory
+while the huddle goes on, for the agents that follow it.
+
 A sound plays as someone joins the huddle, yourself included, and another as someone leaves it. While
 you're the only one in it, quiet music plays on a loop, as Slack's does, from five seconds after you
 find yourself alone until someone joins you. The two sounds, and an invitation's ring, were written
@@ -928,7 +979,10 @@ What a self-hoster should know, beyond keeping the setup password and link to th
   every R2 bucket included, so trim it, as [The build's token](#the-builds-token) says.
 - Every answer carries a `Content-Security-Policy` beside Rails' headers: scripts only from your
   Worker and from Cloudflare Web Analytics' beacon, images from any HTTPS site, since link previews
-  show their page's image, and no page of Ember's in a frame elsewhere. Cloudflare adds the beacon to
+  show their page's image, and no page of Ember's in a frame elsewhere. The worker that captions a
+  huddle has a policy of its own, since a worker goes by its own script's and not its page's
+  (`apps/web/public/_headers`): scripts and requests from your Ember alone, and WebAssembly
+  (`'wasm-unsafe-eval'`), which the speech model runs as. No page's policy allows that. Cloudflare adds the beacon to
   Ember's pages when Ember has a custom domain in a zone with
   [Web Analytics](https://developers.cloudflare.com/web-analytics/) on, and it measures how fast pages
   load and respond for the people who open them. When the policy gets in the way of something in a browser, the

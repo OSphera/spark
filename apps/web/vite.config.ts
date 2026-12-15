@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { CAPTION_FILES, captionFilesKept, fetchCaptionFiles, servedCaptionFile } from "./caption-files.ts";
 import { APP_VERSION_PATH, assetsInHtml, type AppVersion } from "./src/lib/updates.ts";
 
 /**
@@ -72,6 +73,62 @@ function emojiData(): Plugin {
 }
 
 /**
+ * Serves what a huddle's captions run on, a speech model and its runtime, at /captions/, from this
+ * origin, since the policy of the worker that runs them keeps it from asking anyone else (public/_headers): the files
+ * caption-files.ts names, which it fetches the first time, each checked against its hash, and keeps in
+ * .captions/. The app is told whether it has them (`__CAPTIONS__`), and offers captions only then: where
+ * they couldn't be fetched, as without a network, the build says so and goes on without captions, as
+ * it does when `SPARK_CAPTIONS` is `off`. The tests fetch nothing.
+ */
+function captions(): Plugin {
+  const kept = path.resolve(import.meta.dirname, ".captions");
+  let has = false;
+  const types: Record<string, string> = { ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json" };
+  /** Whether the files are kept, once whichever weren't have been fetched. */
+  const fetched = async () => {
+    if (process.env.SPARK_CAPTIONS === "off") return false;
+    if (captionFilesKept(kept)) return true;
+    console.log("Fetching what huddles' captions run on, about 60 MB, which is kept in apps/web/.captions for the builds after this one.");
+    return fetchCaptionFiles(kept).then(
+      () => true,
+      (error: unknown) => {
+        console.warn(`Built without huddles' captions, whose files couldn't be fetched: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+      },
+    );
+  };
+  return {
+    name: "ember-captions",
+    async config() {
+      has = process.env.VITEST ? true : await fetched();
+      return { define: { __CAPTIONS__: JSON.stringify(has) } };
+    },
+    configureServer(server) {
+      // Gzipping the runtime takes a few seconds, so each file is read once.
+      const read = new Map<string, Buffer | null>();
+      server.middlewares.use((request, response, next) => {
+        const served = request.url?.split("?")[0] ?? "";
+        if (!has || !CAPTION_FILES.some((file) => file.served === served)) return next();
+        if (!read.has(served)) read.set(served, servedCaptionFile(kept, served));
+        const bytes = read.get(served);
+        if (!bytes) return next();
+        response.setHeader("Content-Type", types[path.extname(served)] ?? "application/octet-stream");
+        response.setHeader("Content-Length", bytes.length);
+        response.end(bytes);
+      });
+    },
+    writeBundle({ dir }) {
+      if (!has) return;
+      for (const { served } of CAPTION_FILES) {
+        const to = path.join(dir!, served);
+        mkdirSync(path.dirname(to), { recursive: true });
+        writeFileSync(to, servedCaptionFile(kept, served)!);
+      }
+    },
+  };
+}
+
+/**
  * Fails the build when the app's script imports another besides Rolldown's runtime: one more for the page to
  * load before the app can run. Rolldown leaves what the main chunk shares with the pages few visits need and
  * the editor in a chunk of its own when the main chunk imports a module it doesn't use that those pages do, as
@@ -110,7 +167,7 @@ function appVersion(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), roomIcons(), emojiData(), oneAppScript(), appVersion()],
+  plugins: [react(), tailwindcss(), roomIcons(), emojiData(), captions(), oneAppScript(), appVersion()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
@@ -118,6 +175,8 @@ export default defineConfig({
       "@37signals/lexxy/stylesheets": path.resolve(import.meta.dirname, "node_modules/@37signals/lexxy/dist/stylesheets"),
     },
   },
+  // The captions' worker is a module, which imports the library it runs from this origin (huddle-captions.ts).
+  worker: { format: "es" },
   build: {
     // Browsers without modulepreload still load everything; they just don't fetch it early.
     modulePreload: { polyfill: false },
