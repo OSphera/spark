@@ -195,6 +195,10 @@ again, nor whether their agents should stop, until they next sign in. If you rem
 provider in that time, remove them in Spark too, under Membership, which ends their sessions and
 turns their agents off.
 
+Once you update again, every sign-in Spark was checking is overdue, so Spark asks the provider about
+them all at once, a few at a time. One whose token expired meanwhile counts as refused, and its
+device signs in again.
+
 ### Betas
 
 Before a release with big changes, Ember may publish betas of it, such as `v0.5.0-beta.1`, on its
@@ -475,9 +479,11 @@ opened with the sign-in link on their own profile end with the one that showed i
 with a link an administrator made for them.
 
 When someone is removed at the provider, a back-channel logout that names them ends every session at
-once. If it's lost, the hourly check ends each device's by itself, so they're out of all of them
-within about an hour, and their agents stop with the last. Only while the provider doesn't answer at
-all does that take a day.
+once. If it's lost, the hourly check ends each device's by itself once the provider answers it with
+the standard's `invalid_grant`, so they're out of all of them within about an hour, and their agents
+stop with the last. Spark takes nothing else for a refusal: a provider that answers with any other
+error, such as `access_denied`, a 401 or a 403, or with nothing, gives them and their agents a day.
+While no provider is set up, or its client secret doesn't open, nobody is checked until one is.
 
 When the provider has refused every refresh token someone's sign-ins kept, or hasn't answered for
 them in a day, the keys of the personal agents they made wait too: they read, post and follow huddles

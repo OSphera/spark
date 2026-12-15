@@ -891,9 +891,9 @@ const KEEP_GRANT = `INSERT INTO identity_grants (id, issuer, subject, sid, refre
 /**
  * Has the grant ?1, ?2 and ?3 name, by its issuer, its subject and the provider's session, asked about again
  * from ?4, if it was waiting (`REST_SPARE_GRANTS`), as signing in from there at ?4 without a new token gives
- * it a session again.
+ * it a session again, and the provider's word, however long it hadn't answered for it before.
  */
-const RESUME_GRANT = `UPDATE identity_grants SET refresh_due_at = coalesce(refresh_due_at, ?4), kept_at = ?4 WHERE issuer = ?1 AND subject = ?2 AND sid = ?3`;
+const RESUME_GRANT = `UPDATE identity_grants SET refresh_due_at = coalesce(refresh_due_at, ?4), refresh_failing_since = NULL, kept_at = ?4 WHERE issuer = ?1 AND subject = ?2 AND sid = ?3`;
 
 /**
  * Puts the grant of the provider's session ?2 at issuer ?1, of the account with subject ?4 unless that's null,
@@ -906,34 +906,33 @@ const OUTRANK_GRANT = `UPDATE identity_grants SET kept_at = 0 WHERE issuer = ?1 
 /** Whether the grant `name` is later than `identity_grants`' own, one kept in the same moment by its row. */
 const isLaterGrant = (name: string) => `(${name}.kept_at, ${name}.rowid) > (identity_grants.kept_at, identity_grants.rowid)`;
 
-/** The id of the grant that the refresh token an account in `identities` still keeps moves to, at most one for each. */
-const MOVED_GRANT = `identities.issuer || ' ' || identities.subject`;
-
 /** What `column` says of the last sign-in of an account in `identities` from before, `before`, whose token it is, as far as the sessions from then say. */
 const ofLastSignIn = (column: string) => `(SELECT ${column} FROM sessions AS before
   WHERE before.user_id = identities.user_id AND before.identity_issuer = identities.issuer AND before.identity_grant IS NULL ORDER BY before.created_at DESC, before.id DESC LIMIT 1)`;
 
-/** The provider's session that token came from, so that signing in again from there takes its place, or null once another grant has it. */
-const MOVED_SID = ofLastSignIn(`CASE WHEN NOT EXISTS (SELECT 1 FROM identity_grants AS kept
-    WHERE kept.issuer = identities.issuer AND kept.subject = identities.subject AND kept.sid = before.identity_sid AND kept.id <> ${MOVED_GRANT}) THEN before.identity_sid END`);
-
 /** When that sign-in was, or 1, before any other's, when no session says. */
 const MOVED_KEPT_AT = `coalesce(${ofLastSignIn(`CAST(strftime('%s', before.created_at) AS INTEGER) * 1000`)}, 1)`;
 
+/** The provider's session that token came from, so that signing in again from there takes its place, or null once a later sign-in from there has kept its own. */
+const MOVED_SID = `(SELECT last.sid FROM (SELECT ${ofLastSignIn("before.identity_sid")} AS sid) AS last WHERE NOT EXISTS (SELECT 1 FROM identity_grants AS kept
+    WHERE kept.issuer = identities.issuer AND kept.subject = identities.subject AND kept.sid = last.sid AND kept.kept_at > ${MOVED_KEPT_AT}))`;
+
 /**
- * Moves the refresh tokens `identities` still keeps, from before each sign-in kept its own, to grants. It and
- * the next run at every alarm, and every sign-in, so they find what's left to move by the index of when it's
- * due, in which nothing is left once it's moved, rather than reading every account, or every session that
- * has no grant.
+ * Moves the refresh tokens `identities` still keeps, from before each sign-in kept its own, to grants, each
+ * one of its own, as a Worker from before may keep another after the first has moved, or in place of an
+ * earlier from the same session there. It and the next run at every alarm, and every sign-in, so they find
+ * what's left to move by the index of when it's due, in which nothing is left once it's moved, rather than
+ * reading every account, or every session that has no grant.
  */
 const MOVE_GRANTS = `INSERT INTO identity_grants (id, issuer, subject, sid, refresh_token, refresh_due_at, refresh_failing_since, kept_at)
-  SELECT ${MOVED_GRANT}, issuer, subject, ${MOVED_SID}, refresh_token, refresh_due_at, refresh_failing_since, ${MOVED_KEPT_AT} FROM identities
+  SELECT lower(hex(randomblob(16))), issuer, subject, ${MOVED_SID}, refresh_token, refresh_due_at, refresh_failing_since, ${MOVED_KEPT_AT} FROM identities
     WHERE refresh_due_at >= 0 AND refresh_token IS NOT NULL
-  ON CONFLICT (id) DO UPDATE SET refresh_token = excluded.refresh_token, refresh_due_at = excluded.refresh_due_at, refresh_failing_since = excluded.refresh_failing_since, kept_at = excluded.kept_at`;
+  ON CONFLICT (issuer, subject, sid) DO UPDATE SET refresh_token = excluded.refresh_token, refresh_due_at = excluded.refresh_due_at, refresh_failing_since = excluded.refresh_failing_since, kept_at = excluded.kept_at`;
 
-/** Puts the sessions those accounts signed in that have no grant with them, as one token answered for them all. */
-const MOVE_GRANTS_SESSIONS = `UPDATE sessions SET identity_grant = (SELECT ${MOVED_GRANT} FROM identities
-    WHERE identities.user_id = sessions.user_id AND identities.issuer = sessions.identity_issuer AND identities.refresh_token IS NOT NULL)
+/** Puts the sessions those accounts signed in that have no grant with the one their token moved to, as it answered for them all. */
+const MOVE_GRANTS_SESSIONS = `UPDATE sessions SET identity_grant = (SELECT moved.id FROM identities JOIN identity_grants AS moved
+    ON moved.issuer = identities.issuer AND moved.subject = identities.subject AND moved.refresh_token = identities.refresh_token
+    WHERE identities.user_id = sessions.user_id AND identities.issuer = sessions.identity_issuer)
   WHERE +identity_grant IS NULL AND user_id IN (SELECT user_id FROM identities WHERE refresh_due_at >= 0)`;
 
 /** Takes them out of `identities`, which then says only whether the provider refuses an account (`REFUSED_ELSEWHERE`). */
@@ -4381,10 +4380,12 @@ export class WorkspaceStore {
 
   /**
    * Puts off asking with the refresh tokens due by `now` until `until`, keeping them, as while there's no
-   * provider to ask, which may be back, as once a secret that didn't open is set up again.
+   * provider to ask, which may be back, as once a secret that didn't open is set up again. Those of accounts
+   * that are gone go all the same.
    */
   async putOffRefreshes(now: number, until: number): Promise<void> {
     await this.db.batch([
+      statement(FORGET_ORPHAN_GRANTS, now),
       statement(`UPDATE identity_grants SET refresh_due_at = ? WHERE refresh_due_at <= ?`, until, now),
       statement(`UPDATE identities SET refresh_due_at = ? WHERE refresh_due_at <= ?`, until, now),
     ]);

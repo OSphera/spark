@@ -1680,6 +1680,19 @@ describe("Someone signed in on more than one device", () => {
     expect(await signedIn(again, phone)).toEqual([false, true]);
   });
 
+  it("has a day for the provider to answer once they sign in again without a new token, whenever it last hadn't", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    await workspaceSql("UPDATE identity_grants SET refresh_failing_since = ? WHERE sid = 'laptop'", Date.now() - SSO_GIVE_UP_MS - 1);
+    await signOut(laptop);
+    await check("sid = 'laptop'");
+    provider.signInWithoutRefreshToken = true;
+    const again = await onDevice("laptop");
+    provider.silent.add("laptop");
+    await check();
+    expect(await signedIn(again, phone)).toEqual([true, true]);
+  });
+
   it("who is removed with the logout lost is out on every device at each one's next check, and their agent with the last", async () => {
     const administrator = await setUpWithSso();
     const devices = [await onDevice("laptop"), await onDevice("phone")];
@@ -1753,6 +1766,65 @@ describe("Someone signed in on more than one device", () => {
     await runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.alarm());
     expect((await grants()).map(({ sid }) => sid).sort()).toEqual(["phone", null].sort());
     expect(await signedIn(laptop, phone)).toEqual([true, true]);
+  });
+
+  /** Signs Katherine in from the provider's session `sid` as the Worker from before does: its token with the account, and no grant. */
+  async function onDeviceBefore(sid: string): Promise<Session> {
+    const signedInThen = await workspaceSql("SELECT id, refresh_token, refresh_due_at, kept_at FROM identity_grants WHERE sid = ?", sid);
+    const session = await onDevice(sid);
+    const [{ id }] = (await workspaceSql("SELECT id FROM sessions ORDER BY created_at DESC, id DESC LIMIT 1")) as [{ id: string }];
+    await workspaceSql("UPDATE identities SET (refresh_token, refresh_due_at) = (SELECT refresh_token, refresh_due_at FROM identity_grants WHERE sid = ?)", sid);
+    await workspaceSql("UPDATE sessions SET identity_grant = NULL WHERE id = ?", id);
+    await workspaceSql("DELETE FROM identity_grants WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE identity_grant = identity_grants.id)", sid);
+    for (const before of signedInThen as Array<{ id: string; refresh_token: string; refresh_due_at: number; kept_at: number }>) {
+      await workspaceSql("UPDATE identity_grants SET refresh_token = ?, refresh_due_at = ?, kept_at = ? WHERE id = ?", before.refresh_token, before.refresh_due_at, before.kept_at, before.id);
+    }
+    return session;
+  }
+
+  const runAlarm = () => runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.alarm());
+
+  it.each([
+    ["phone", "laptop"],
+    ["laptop", "phone"],
+  ])("keeps both tokens when a Worker from before signs them in again after the first has moved, so signing out there on the %s leaves the %s", async (out, staying) => {
+    await setUpWithSso();
+    const devices: Record<string, Session> = { laptop: await onDeviceBefore("laptop") };
+    await runAlarm();
+    devices.phone = await onDeviceBefore("phone");
+    await runAlarm();
+    expect((await grants()).map(({ sid }) => sid).sort()).toEqual(["laptop", "phone"]);
+    provider.ended.add(out);
+    await check();
+    expect(await signedIn(devices[out]!, devices[staying]!)).toEqual([false, true]);
+    provider.ended.add(staying);
+    await check();
+    expect(await signsIn(devices[staying]!)).toBe(false);
+  });
+
+  it("keeps the later token when a Worker from before signs them in again from the same session there after the first has moved", async () => {
+    await setUpWithSso();
+    provider.replacing = true;
+    const first = await onDeviceBefore("laptop");
+    await runAlarm();
+    const again = await onDeviceBefore("laptop");
+    await runAlarm();
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["laptop"]);
+    await check();
+    expect(await signedIn(first, again)).toEqual([true, true]);
+    provider.ended.add("laptop");
+    await check();
+    expect(await signedIn(first, again)).toEqual([false, false]);
+  });
+
+  it("leaves no token of an account that a Worker from before deleted while no provider is set up, either", async () => {
+    const administrator = await setUpWithSso();
+    const laptop = await onDevice("laptop");
+    await workspaceSql("DELETE FROM sessions WHERE user_id = ?", laptop.user.id);
+    await workspaceSql("DELETE FROM identities WHERE user_id = ?", laptop.user.id);
+    expect((await api(SSO_SETTINGS_PATH, { method: "DELETE", headers: as(administrator) })).status).toBe(200);
+    await check();
+    expect(await grants()).toEqual([]);
   });
 
   it("leaves no token of an account that a Worker from before deleted, which knows nothing of them", async () => {
