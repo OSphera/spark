@@ -2833,7 +2833,7 @@ export class ChatRoom extends DurableObject<Env> {
    * kept of a turn whose thread is gone, as when the huddle's message was deleted, or whose words the
    * room refuses, as it does a blocked word.
    */
-  private async keepTurn({ user, roomId, messageId, text }: Turn): Promise<void> {
+  private async keepTurn({ user, roomId, messageId, text, firstReading }: Turn): Promise<void> {
     try {
       if (await this.isDeleted()) return;
       const store = this.storeFor(roomId);
@@ -2841,7 +2841,7 @@ export class ChatRoom extends DurableObject<Env> {
       if (!inThread) return;
       const body = await this.prepare(`<p>${escapeHtml(text)}</p>`);
       if (typeof body === "string") return;
-      await this.create(store, user, crypto.randomUUID(), { ...body, sentVia: CAPTIONS_VIA }, new Date().toISOString(), { kind: "reply", inThread });
+      await this.create(store, user, crypto.randomUUID(), { ...body, sentVia: CAPTIONS_VIA, ...(firstReading !== undefined && { firstReading }) }, new Date().toISOString(), { kind: "reply", inThread });
     } catch (error) {
       console.error("Keeping a turn of the huddle's transcript failed:", error instanceof Error ? error.name : "unknown error");
     }

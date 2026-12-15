@@ -385,6 +385,41 @@ describe("A huddle's message in its room", () => {
     expect(await hear()).toEqual({ huddle: null, captions: [] });
   });
 
+  it("gives a bot both readings of what was read twice, until its person edits it", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("readings");
+    const added = await api("/api/account/bots", { method: "POST", headers: { Cookie: ada.cookie }, body: JSON.stringify({ name: "Scribe" }) });
+    const { key } = ((await added.json()) as { bot: { key: string } }).bot;
+    const asBot = { Authorization: `Bearer ${key}` };
+    const tab = await connect(room, ada);
+    const { socket: adas, message } = await started(room, ada, tab);
+    type Read = { body: { plain_text: string }; first_reading?: string };
+    const read = async () => ((await (await api(`/bot/rooms/${room}/messages?thread=${message.id}`, { headers: asBot })).json()) as Read[]).at(-1)!;
+    const exported = async () => (await (await api(`/api/rooms/${room}/export`, { headers: { Cookie: ada.cookie } })).text()).trim().split("\n").map((line) => JSON.parse(line) as { text?: string; first_reading?: string }).at(-1)!;
+
+    adas.send({ type: "huddle.captions", on: true });
+    adas.send({ type: "huddle.caption", line: 0, text: "on the server side", whole: true });
+    adas.send({ type: "huddle.caption", line: 0, text: "on the suicide", final: true });
+    await reached(adas);
+    // As it's said, once it's final, and in the thread once the turn is written, whose text is the second reading.
+    const { captions } = (await (await api(`/bot/rooms/${room}/huddle`, { headers: asBot })).json()) as { captions: unknown[] };
+    expect(captions).toEqual([{ seq: expect.any(Number) as number, user_id: ada.user.id, line: 0, text: "on the suicide", final: true, first_reading: "on the server side", at: expect.any(String) as string }]);
+    adas.send({ type: "huddle.captions", on: false });
+    const { message: reply } = await tab.next("message.created");
+    expect(reply).toMatchObject({ plainText: "on the suicide", firstReading: "on the server side", sentVia: CAPTIONS_VIA });
+    expect(await read()).toMatchObject({ body: { plain_text: "on the suicide" }, first_reading: "on the server side" });
+    expect(await exported()).toMatchObject({ text: "on the suicide", first_reading: "on the server side" });
+
+    // What she takes out of it, she takes out of both.
+    tab.send({ type: "message.update", messageId: reply.id, body: "<p>on the server</p>" });
+    await vi.waitFor(async () => expect((await read()).body.plain_text).toBe("on the server"));
+    expect(await read()).not.toHaveProperty("first_reading");
+    expect(await exported()).not.toHaveProperty("first_reading");
+    const edited = (await tab.next("message.updated")).message;
+    expect(edited.firstReading).toBeUndefined();
+    await left(adas);
+  });
+
   it("has a turn in its thread once its person has paused, or has gone on for long enough", async () => {
     const { ada } = await huddlesOn();
     const room = await freshRoom("turns");
@@ -405,6 +440,42 @@ describe("A huddle's message in its room", () => {
     await sleep(TURN_PAUSE_MS + 500);
     expect((await tab.next("message.created")).message).toMatchObject({ parentId: message.id, plainText: "And then a pause.", sentVia: CAPTIONS_VIA });
     await left(adas);
+  });
+
+  it("has each phrase in its thread as its tab reads it better, in the order they were said, and as it first read when no better text comes", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("better");
+    const grace = await signIn("Grace");
+    const tab = await connect(room, ada);
+    const { socket: adas } = await started(room, ada, tab);
+    const graces = await welcomed(room, grace);
+    const written = async () => {
+      const { creator, plainText } = (await tab.next("message.created")).message;
+      return [creator.id, plainText];
+    };
+    adas.send({ type: "huddle.captions", on: true });
+    graces.send({ type: "huddle.captions", on: true });
+
+    // Grace speaks before the better text of what Ada said has come, and her turn waits behind Ada's.
+    adas.send({ type: "huddle.caption", line: 0, text: "By a solid spout.", whole: true });
+    expect(await graces.next("huddle.captioned")).toEqual({ type: "huddle.captioned", userId: ada.user.id, line: 0, text: "By a solid spout.", whole: true });
+    await reached(adas);
+    graces.send({ type: "huddle.caption", line: 0, text: "Fine, thanks.", final: true });
+    graces.send({ type: "huddle.captions", on: false });
+    await reached(graces);
+    await heardNoMore(tab);
+    adas.send({ type: "huddle.caption", line: 0, text: "By ourselves, but.", final: true });
+    expect([await written(), await written()]).toEqual([
+      [ada.user.id, "By ourselves, but."],
+      [grace.user.id, "Fine, thanks."],
+    ]);
+
+    // Ada leaves before a better text of her last phrase comes, so it's kept as it first read.
+    adas.send({ type: "huddle.caption", line: 1, text: "Goodbye.", whole: true });
+    await reached(adas);
+    await left(adas);
+    expect(await written()).toEqual([ada.user.id, "Goodbye."]);
+    await left(graces);
   });
 
   it("stays for a reply in its thread, and for a boost, though nobody joined its huddle", async () => {

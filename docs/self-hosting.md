@@ -514,7 +514,8 @@ name and its `members`) say the rest. Each line after it is a message, oldest fi
 [person's agent](#peoples-agents), `owner`, the `id` and `name` now of the person whose it is), `text` (plain
 text) and `html` (the markup the room keeps), `in_reply_to` (the id of the message a reply is under,
 for a reply in a thread, whether or not it was also sent to the room), `sent_via` (the name of the AI
-app that sent it as its author, if one did), `boosts` (each with its `id`,
+app that sent it as its author, if one did, or `captions` for what its author said in a huddle),
+`first_reading` (for that, its words as they first read, where `text` is a second reading that differs), `boosts` (each with its `id`,
 `content`, `by` and `created_at`) and `attachment` (`name`, `content_type`, `byte_size` and `url`, for
 a file message). Deleted messages aren't in it, nor is a message kept only for its thread's replies.
 A file's `url` opens the file for whoever has it, as a file's links in the room do.
@@ -676,17 +677,23 @@ computer, by the huddle's own connection to the room. So nobody's voice goes any
 already, and nothing is sent to a transcription service. Your tile shows CC beside your name for as
 long as you're captioned, on everyone's screen. What you say shows under the people in the huddle,
 by your name, for six seconds, three lines at most: while you speak, the words so far, which change
-as the model hears more of the phrase, and once you pause, the whole phrase. The captions are
-English only, and they're a small model's, so they get words wrong, more often with several people
+as the model hears more of the phrase, and once you pause, the whole phrase. On a computer with
+enough to spare, a larger model then reads the whole phrase once more, and what it makes of it takes
+the place of the first a moment later, here and in the thread. The captions are
+English only, and they're small models', so they get words wrong, more often with several people
 talking or with unusual names.
 
 The huddle's thread is its transcript. The room writes what each captioned person says there, as
 replies in their name marked "via captions": a turn to a reply, which is what they said until they
-paused for five seconds, someone else spoke, or it came to 600 characters. Only whole phrases are
-written, never the words that changed while a phrase was said. So turning captions on means what
+paused for five seconds, someone else spoke, or it came to 600 characters. A phrase the larger model
+is reading again is waited for, eight seconds at most. Only whole phrases are
+written, as they last read, never the words that changed while a phrase was said. So turning captions on means what
 you say is kept, in the room, for everyone in it to read, during the huddle and after, as the
 button says when you point at it. A turn is yours as any message is: you can edit it or delete it,
-search finds it, and a download of the room has it. It notifies nobody. Whoever isn't captioned
+search finds it, and a download of the room has it. Where the larger model made something else of
+it, the first reading is kept beside it, which nobody sees in the app: it's for the agents in the
+room, who can work out more from the two, and a download has it. It goes when you edit the turn or
+delete it. It notifies nobody. Whoever isn't captioned
 isn't in the transcript, so someone who is can ask the rest: Ask everyone to turn on captions shows
 under the people once your own are on while someone else's aren't, and each of the others is then
 offered Caption what I say, to take up or not. A browser remembers that you had captions on, and
@@ -701,7 +708,9 @@ word ([the bot API](bot-api.md#following-a-huddle) has the details).
 The first time you turn captions on, your browser downloads the model from Ember itself, about 35
 MB, which the huddle counts off, and keeps it as it keeps any file, so they start sooner after
 that. Captioning took about half of one processor core while someone spoke, on the fast laptop it
-was measured on. A
+was measured on. The larger model, another 63 MB, comes only once your captions have shown that your
+computer keeps up with plenty to spare, while they go on, and goes again, without a word, should it
+not keep up after all. A phone does without it. A
 computer that can't keep up with reading a phrase while it's said shows each phrase after its pause
 instead, and one that can't keep up with that turns your captions off and tells you so. There's no
 other way to be captioned yet: a server that would caption whoever's computer can't is planned, and
@@ -709,9 +718,16 @@ not built, since it would send their voice out of the huddle, which is a differe
 one. A phone has captions in More's menu. The button is there only in a browser that can run the
 model: one with WebAssembly, workers and an audio worklet.
 
-The model is Moonshine's tiny one (Useful Sensors, MIT license), run by transformers.js (Apache
+To see how captions do on a computer, open the browser's console (Command-Option-I on a Mac,
+Control-Shift-I on Windows and Linux, in Spark Desktop too) and look for lines that start with
+`[captions]`: which models loaded, how long each phrase took to read, what became of its second
+reading, and why captions slowed or stopped. They say nothing of what was said, so they can be pasted
+in a bug report. The first of them say what to type to have your own words in them as well. They stay
+in your browser.
+
+The models are Moonshine's tiny and base ones (Useful Sensors, MIT license), run by transformers.js (Apache
 2.0) on ONNX Runtime Web (MIT). They aren't in Ember's repository: `pnpm build` fetches them the first
-time, about 60 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
+time, about 125 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
 SHA-256 (`apps/web/caption-files.ts`), and puts them under `/captions/` in the built app, so your
 Ember serves them and browsers ask nobody else. A build that can't fetch them says so and leaves
 captions out, and so does one with `SPARK_CAPTIONS=off` in its environment. If you keep a wrangler

@@ -1613,6 +1613,12 @@ export interface Message {
    * only the app's own word for itself, which clients show as text. A message its creator wrote has none.
    */
   sentVia?: string;
+  /**
+   * For what its creator said in a huddle (`CAPTIONS_VIA`), the words as their computer first read them,
+   * where a larger model read them again and made something else of them, which is the message's text.
+   * Clients don't show it: it's for agents, which tell what was said better from the two. An edit takes it away.
+   */
+  firstReading?: string;
 }
 
 /** How much of a reply's parent's plain text the room shows over a reply also sent there, which it cuts to one line. */

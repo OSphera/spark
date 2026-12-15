@@ -127,13 +127,15 @@ export const CAPTIONS_IN_TEN_SECONDS = 60;
 /** How many captions the room holds in memory for a bot that asks what's being said: the latest, each phrase once, as it last read. */
 export const CAPTIONS_HELD = 200;
 
-/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the whole phrase, and when it came. */
+/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the last of it, or the whole phrase with a better text to come, its first text, where the better one differs, and when it came. */
 export interface HeldCaption {
   seq: number;
   userId: UserId;
   line: number;
   text: string;
   final: boolean;
+  whole?: true;
+  firstReading?: string;
   at: string;
 }
 
@@ -624,7 +626,7 @@ export class Huddle {
       case "huddle.captions":
         return this.showCaptioned(ws, frame.on);
       case "huddle.caption":
-        return this.caption(ws, frame.line, frame.text, frame.final === true);
+        return this.caption(ws, frame);
       case "huddle.captions.ask":
         return this.askForCaptions(ws);
     }
@@ -634,7 +636,7 @@ export class Huddle {
   left(ws: WebSocket): void {
     const attachment = attachmentOf(ws);
     if (attachment.revoked) return;
-    this.transcript.end(attachment.user.id);
+    this.saidAll(attachment.user.id);
     this.broadcast({ type: "huddle.left", userId: attachment.user.id }, ws);
     this.ctx.waitUntil(this.cutOff(ws, attachment));
     this.reportSoon();
@@ -781,27 +783,36 @@ export class Huddle {
     if ((attachmentOf(ws).captioned ?? false) === captioned) return;
     if (!captioned) {
       this.captioning.delete(ws);
-      this.transcript.end(attachmentOf(ws).user.id);
+      this.saidAll(attachmentOf(ws).user.id);
     }
     this.broadcast({ type: "huddle.changed", person: personOf(change(ws, ({ captioned: _, ...attachment }) => ({ ...attachment, ...(captioned && { captioned }) }))) }, ws);
   }
 
   /**
    * Passes what `ws`'s person is saying to everyone else in the huddle, as their tab captioned it, and
-   * takes a whole phrase into their turn of the transcript. Only from a tab the others see is captioning, so nobody's words are passed on
+   * takes a whole phrase into their turn of the transcript, where a phrase the tab reads again has its
+   * place before its better text comes. Only from a tab the others see is captioning, so nobody's words are passed on
    * without their tile saying so. Past as many as the room passes on in ten seconds, a tab's captions
    * go unpassed, and it's told nothing of that. They're counted in memory, which a caption leaves the
    * socket's attachment unwritten for: a room that sleeps between two starts the count again.
    */
-  private caption(ws: WebSocket, line: number, text: string, final: boolean): void {
+  private caption(ws: WebSocket, { line, text, final, whole }: Extract<HuddleClientFrame, { type: "huddle.caption" }>): void {
     const { user, captioned, roomId, messageId } = attachmentOf(ws);
     if (!captioned) return;
     const captioning = oneMore(this.captioning.get(ws), Date.now(), TEN_SECONDS_MS, CAPTIONS_IN_TEN_SECONDS);
     if (!captioning) return;
     this.captioning.set(ws, captioning);
-    this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
-    this.hold(user.id, line, text, final);
-    if (final && text.trim() !== "" && messageId !== undefined) this.transcript.said(user, roomId, messageId, text.trim());
+    this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final }), ...(whole && { whole }) }, ws);
+    const first = final && this.held.find((caption) => caption.userId === user.id && caption.line === line && caption.whole)?.text;
+    this.hold({ userId: user.id, line, text, final: final === true, ...(whole && !final && { whole }), ...(first && first !== text && { firstReading: first }) });
+    if (!final && !whole) this.transcript.speaking(user.id);
+    else if (messageId !== undefined) this.transcript.said(user, roomId, messageId, line, text.trim(), !final);
+  }
+
+  /** Has what `userId` said be all there is of it, as they stop being captioned, or leave: no better text of a phrase is to come, so the transcript has each as it reads, and so does a bot. */
+  private saidAll(userId: UserId): void {
+    this.transcript.end(userId);
+    for (const { line, text } of this.held.filter((caption) => caption.userId === userId && caption.whole)) this.hold({ userId, line, text, final: true });
   }
 
   /**
@@ -809,11 +820,11 @@ export class Huddle {
    * the last of those held. Its number is the time it came, or one more than the last, so that the
    * numbers go on from where they were when the room's object has come back since.
    */
-  private hold(userId: UserId, line: number, text: string, final: boolean): void {
+  private hold(held: Omit<HeldCaption, "seq" | "at">): void {
     const now = Date.now();
     this.heldSeq = Math.max(this.heldSeq + 1, now);
-    const others = this.held.filter((caption) => caption.userId !== userId || caption.line !== line);
-    this.held = [...others, { seq: this.heldSeq, userId, line, text, final, at: new Date(now).toISOString() }].slice(-CAPTIONS_HELD);
+    const others = this.held.filter((caption) => caption.userId !== held.userId || caption.line !== held.line);
+    this.held = [...others, { ...held, seq: this.heldSeq, at: new Date(now).toISOString() }].slice(-CAPTIONS_HELD);
   }
 
   /**

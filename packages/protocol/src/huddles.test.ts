@@ -366,6 +366,9 @@ describe("a huddle's socket", () => {
     for (const line of [undefined, null, "1", -1, 1.5, Number.MAX_SAFE_INTEGER + 1, [1]]) expect(read({ type: "huddle.caption", line, text: "hi" }), JSON.stringify(line)).toBeNull();
     for (const text of [undefined, null, 7, ["hi"]]) expect(read({ type: "huddle.caption", line: 1, text }), JSON.stringify(text)).toBeNull();
     for (const final of [false, null, "true", 1]) expect(read({ type: "huddle.caption", line: 1, text: "hi", final }), JSON.stringify(final)).toBeNull();
+    // A whole phrase that its tab reads again says so, until it's final.
+    expect(read({ type: "huddle.caption", line: 7, text: "Ask not.", whole: true })).toEqual({ type: "huddle.caption", line: 7, text: "Ask not.", whole: true });
+    for (const whole of [false, null, "true", 1]) expect(read({ type: "huddle.caption", line: 1, text: "hi", whole }), JSON.stringify(whole)).toBeNull();
   });
 
   it("refuses anything else", () => {

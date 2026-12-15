@@ -420,12 +420,14 @@ export type HuddleClientFrame =
    * What the tab's person is saying, as their own computer heard it, which everyone else in the huddle
    * reads for a moment, as `huddle.captioned` tells them. `line` numbers the phrase it's of, counted up
    * by the tab: while they speak the tab says the phrase so far again and again, each time in place of
-   * what it said of that line before, and once they pause, the whole of it, as `final`. The room tells
-   * of them only while the tab has said it captions (`huddle.captions`), and of only so many of a
-   * tab's in a while. It keeps the whole phrases, in the huddle's thread, as replies in their person's
-   * name marked `CAPTIONS_VIA`, and nothing of a phrase while it's said.
+   * what it said of that line before, and once they pause, the whole of it, as `final`. A tab that reads
+   * the whole phrase again, with a better model, says it first as `whole`, and then, as `final`, as it
+   * reads it better. The room tells of them only while the tab has said it captions
+   * (`huddle.captions`), and of only so many of a tab's in a while. It keeps the whole phrases, in the
+   * huddle's thread, as replies in their person's name marked `CAPTIONS_VIA`, each as it reads once
+   * it's final, and nothing of a phrase while it's said.
    */
-  | { type: "huddle.caption"; line: number; text: string; final?: true }
+  | { type: "huddle.caption"; line: number; text: string; final?: true; whole?: true }
   /**
    * The person asks everyone else in the huddle to have their tabs caption them too, so that its thread
    * has what each of them says, as `huddle.captions.asked` tells them. Only someone whose own tab
@@ -456,8 +458,8 @@ export type HuddleServerFrame =
   | { type: "huddle.left"; userId: UserId }
   /** Someone in the huddle reacted with an emoji, which shows over the people in it for a moment. */
   | { type: "huddle.reacted"; userId: UserId; emoji: string }
-  /** What someone else in the huddle is saying, as their own tab captions it: the text of their phrase `line` now, in place of any the tab has of that line, and whether that's the whole of it. */
-  | { type: "huddle.captioned"; userId: UserId; line: number; text: string; final?: true }
+  /** What someone else in the huddle is saying, as their own tab captions it: the text of their phrase `line` now, in place of any the tab has of that line, and whether that's the last of it, or the whole phrase, which a better text may yet take the place of. */
+  | { type: "huddle.captioned"; userId: UserId; line: number; text: string; final?: true; whole?: true }
   /** Someone else in the huddle, who's captioned, asks everyone to be: a tab that could caption its person and doesn't offers to. */
   | { type: "huddle.captions.asked"; userId: UserId }
   /** The SFU's answer to the offer the tab published its `kind` with. */
@@ -690,8 +692,8 @@ export function parseHuddleClientFrame(raw: string): HuddleClientFrame | null {
       return { type: "huddle.captions.ask" };
     case "huddle.caption": {
       const [line, text] = [captionLineOf(frame.line), captionTextOf(frame.text)];
-      if (line === null || text === null || !isSaidOrNot(frame.final)) return null;
-      return { type: "huddle.caption", line, text, ...(frame.final && { final: true as const }) };
+      if (line === null || text === null || !isSaidOrNot(frame.final) || !isSaidOrNot(frame.whole)) return null;
+      return { type: "huddle.caption", line, text, ...(frame.final && { final: true as const }), ...(frame.whole && { whole: true as const }) };
     }
     case "ping":
       return { type: "ping" };

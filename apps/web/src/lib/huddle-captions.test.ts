@@ -39,6 +39,19 @@ describe("The captions a huddle shows", () => {
     expect(texts()).toEqual(["ada 3. Hello there.", "ada 4… And"]);
   });
 
+  it("show a whole phrase's better text in its place, and not once the phrase has gone", () => {
+    const captions = captionsShown(changed);
+    captions.show("ada", 0, "By a solid spout.", false, true);
+    captions.show("ada", 1, "And", false);
+    expect(texts()).toEqual(["ada 0. By a solid spout.", "ada 1… And"]);
+    captions.show("ada", 0, "By ourselves.", true);
+    expect(texts()).toEqual(["ada 0. By ourselves.", "ada 1… And"]);
+    captions.show("ada", 1, "And then.", false, true);
+    vi.advanceTimersByTime(CAPTION_SHOWS_MS);
+    captions.show("ada", 1, "And then?", true);
+    expect(shown).toEqual(NO_CAPTIONS);
+  });
+
   it("take away a phrase that turned out to have no words in it, and show nothing for one that never did", () => {
     const captions = captionsShown(changed);
     captions.show("ada", 0, "Hm", false);

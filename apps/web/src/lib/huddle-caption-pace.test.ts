@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JUDGED_AFTER, LEAST_READ_S, LIVE_AGAIN_LOAD, LIVE_LOAD, MOST_LOAD, pacedAfter, UNPACED, type Paced } from "./huddle-caption-pace";
+import { hasToSpare, JUDGED_AFTER, LEAST_READ_S, LIVE_AGAIN_LOAD, LIVE_LOAD, MOST_LOAD, pacedAfter, UNPACED, type Paced } from "./huddle-caption-pace";
 
 /** How a tab keeps up after `count` more readings of four seconds of speech, each at `load`. */
 const after = (paced: Paced, load: number, count = 1): Paced => Array.from({ length: count }).reduce<Paced>((so) => pacedAfter(so, 4, load * 4_000), paced);
@@ -35,6 +35,13 @@ describe("How a computer keeps up with captions", () => {
     const behind = after(first, MOST_LOAD + 0.2, JUDGED_AFTER);
     expect(behind.pace).toBe("behind");
     expect(after(behind, 0.01, 50)).toBe(behind);
+  });
+
+  it("has enough to spare for a second model once it's judged to read well within its time, and not before", () => {
+    expect(hasToSpare(after(UNPACED, 0.05, JUDGED_AFTER - 1))).toBe(false);
+    expect(hasToSpare(after(UNPACED, 0.05, JUDGED_AFTER))).toBe(true);
+    expect(hasToSpare(after(UNPACED, LIVE_AGAIN_LOAD + 0.01, 50))).toBe(false);
+    expect(hasToSpare(after(UNPACED, MOST_LOAD + 0.2, 50))).toBe(false);
   });
 
   it("goes by its latest readings more than by those before, so a slow moment passes", () => {

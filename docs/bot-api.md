@@ -96,8 +96,12 @@ ways.
 
 - **The record is the huddle's thread.** Every huddle has a message in its room, and the room writes
   what each captioned person said as replies in that message's thread, in their name, a turn at a time,
-  each with `"sent_via": "captions"`. Read it with `?thread=<the huddle's message id>`, as any thread.
-  A turn is written once its person has paused for five seconds, so the thread is a few seconds behind.
+  each with `"sent_via": "captions"`. Where a larger model read it again and made something else of it,
+  the reply has that, and `"first_reading"` has the words as the small one first read them. Neither is
+  always right, so use both: where they differ, the words are in doubt. Mark what you work out from
+  them as a guess. An edit takes `first_reading` away. Read it with `?thread=<the huddle's message id>`, as any thread.
+  A turn is written once its person has paused for five seconds, and its phrases read as well as
+  they're going to, so the thread is a few seconds behind.
 - **What's being said now** is `GET /bot/rooms/<room id>/huddle`, with the key in the `Authorization`
   header:
 
@@ -116,7 +120,9 @@ ways.
 
   `huddle` is null when none is going on, and `message_id` is the message whose thread is the record.
   Each caption is one phrase of one person's, named by its `line`: its `text` changes while the phrase
-  is said, and is the whole phrase once `final` is true. A phrase is listed once, as it last read, with
+  is said, and can change once more just after it, as a better reading of it comes, and is the whole
+  phrase, for good, once `final` is true. One that was read twice, and differently, has its
+  `first_reading` then too. A phrase is listed once, as it last read, with
   a new `seq` each time it changes. So ask again with `?after=<the largest seq you've read>`, every
   second or two, and you're answered only what has come or changed since. The room holds the latest 200
   captions in memory while the huddle goes on, and none once it's over. Only people whose `captioned`

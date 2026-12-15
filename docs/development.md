@@ -113,8 +113,8 @@ in whichever of its sizes the room asks for. It answers for Cloudflare's TURN se
 servers at an address where nothing listens, so the spec sees which servers each tab's connections
 go by, and nothing is relayed. The captions spec beside it (`huddle-captions.spec.ts`) starts its own
 browser, whose microphone is a recording of a computer's voice saying one sentence (`spoken.wav`), and
-has the speech model the build fetched caption it, for real: the build fetches the model the first
-time, about 60 MB, into `apps/web/.captions`, and `SPARK_CAPTIONS=off` builds without captions, and
+has the speech models the build fetched caption it, for real, the larger one among them, so it needs a
+computer with enough to spare for both: the build fetches the models the first time, about 125 MB, into `apps/web/.captions`, and `SPARK_CAPTIONS=off` builds without captions, and
 so without that spec passing.
 
 The features suite (`e2e/tests/features/`) has a spec per area of the app. Each test gets rooms of

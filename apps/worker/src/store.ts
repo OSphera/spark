@@ -61,6 +61,8 @@ interface MessageRow {
   deleted: number;
   /** The name of the AI app that sent it as its creator, or null, or missing from a row the search index kept before apps were named. */
   sent_via?: string | null;
+  /** What was said in a huddle as it first read, where that isn't its text, or null, or missing from a row the search index kept before. */
+  first_reading?: string | null;
   /**
    * Its thread, a JSON `ThreadRow`, read with it, or null for a reply, which has none, or missing from a
    * row the search index kept before threads.
@@ -146,7 +148,7 @@ const REPLIES_LEFT = `SELECT id, parent_id, deleted, huddle IS NOT NULL AS huddl
   FROM messages WHERE room_id = ?1 AND id IN (SELECT value FROM json_each(?3))`;
 
 /** Keeps the messages of room `?` a JSON array names for their threads, at a time, without their text, file, cards or huddle, notifying nobody. */
-const KEEP_FOR_THREADS = `UPDATE messages SET body = '', plain_text = '', mentions = '[]', notifies = NULL, attachment = NULL, cards = NULL, huddle = NULL, deleted = 1, updated_at = ?3
+const KEEP_FOR_THREADS = `UPDATE messages SET body = '', plain_text = '', mentions = '[]', notifies = NULL, attachment = NULL, cards = NULL, huddle = NULL, first_reading = NULL, deleted = 1, updated_at = ?3
   WHERE room_id = ?1 AND id IN (SELECT value FROM json_each(?2))`;
 
 /** Numbers changes to the messages of room ?1 a JSON array ?2 names from ?3, in the order it names them. */
@@ -255,6 +257,7 @@ function toMessage(row: MessageRow): Message {
     ...(row.huddle != null && { huddle: JSON.parse(row.huddle) as MessageHuddle }),
     ...(row.deleted === 1 && { deleted: true }),
     ...(row.sent_via != null && { sentVia: row.sent_via }),
+    ...(row.first_reading != null && { firstReading: row.first_reading }),
   };
 }
 
@@ -282,7 +285,7 @@ async function toMessages(rows: MessageRow[], signer: () => Promise<Signer>): Pr
  * it makes, a bot's cards, if it has any, whom it notifies, which the room decides, and the name of the AI
  * app that sent it, if one did, which only a new message keeps.
  */
-export type StoredBody = Pick<PreparedBody, "html" | "plainText" | "mentions"> & { specialMentions?: SpecialMention[]; cards?: Card[]; notifies?: SpecialMention; sentVia?: string };
+export type StoredBody = Pick<PreparedBody, "html" | "plainText" | "mentions"> & { specialMentions?: SpecialMention[]; cards?: Card[]; notifies?: SpecialMention; sentVia?: string; firstReading?: string };
 
 /** A file message's file, as the batch that stores the message posts it, with what records that its upload has finished as that message. */
 export interface PostedFile {
@@ -614,8 +617,8 @@ export class MessageStore {
     const seq = await this.change(
       (seq) => [
         statement(
-          `INSERT INTO messages (id, room_id, client_message_id, creator_id, creator_name, body, plain_text, mentions, notifies, created_at, updated_at, change_seq, attachment, cards, parent_id, in_room, sent_via)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, room_id, client_message_id, creator_id, creator_name, body, plain_text, mentions, notifies, created_at, updated_at, change_seq, attachment, cards, parent_id, in_room, sent_via, first_reading)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           id,
           this.roomId,
           clientMessageId,
@@ -633,6 +636,7 @@ export class MessageStore {
           inThread?.parent.id ?? null,
           inRoom ? 1 : 0,
           body.sentVia ?? null,
+          body.firstReading ?? null,
         ),
         logEvent(this.roomId, kind, creator.id, now, id, inRoom),
         logIndexing(this.roomId, id),
@@ -663,6 +667,7 @@ export class MessageStore {
         ...(body.cards && { cards: body.cards }),
         ...(inThread && { parentId: inThread.parent.id, alsoSent: inThread.alsoSend, parentText: parentTextOf(inThread.parent.plainText) }),
         ...(body.sentVia !== undefined && { sentVia: body.sentVia }),
+        ...(body.firstReading !== undefined && { firstReading: body.firstReading }),
       },
       seq,
     };
@@ -743,7 +748,7 @@ export class MessageStore {
 
   /**
    * Replaces a message's text, which marks it edited, and its cards with `body`'s, or takes them away,
-   * since what's sent in its place is the whole message, logging it for the search index, and its
+   * since what's sent in its place is the whole message, and what it first read as in a huddle, logging it for the search index, and its
    * thread's replies if what they show of it changes, and answers the message as it is now with the
    * change's number, as the methods below that change a message answer theirs.
    */
@@ -771,7 +776,7 @@ export class MessageStore {
   private async replaceBody(message: Message, body: StoredBody, now: string, editedAt: string | null): Promise<{ message: Message; seq: number }> {
     const seq = await this.change((seq) => [
       statement(
-        `UPDATE messages SET body = ?, plain_text = ?, mentions = ?, notifies = ?, updated_at = ?, edited_at = ?, change_seq = ?, cards = ? WHERE room_id = ? AND id = ?`,
+        `UPDATE messages SET body = ?, plain_text = ?, mentions = ?, notifies = ?, updated_at = ?, edited_at = ?, change_seq = ?, cards = ?, first_reading = NULL WHERE room_id = ? AND id = ?`,
         body.html,
         body.plainText,
         JSON.stringify(body.mentions),
@@ -786,7 +791,7 @@ export class MessageStore {
       logIndexing(this.roomId, message.id),
       ...logIndexingRepliesTo(this.roomId, message, body.plainText),
     ]);
-    const { cards: _, notifies: __, ...rest } = message;
+    const { cards: _, notifies: __, firstReading: ___, ...rest } = message;
     const replaced = { ...rest, body: body.html, plainText: body.plainText, mentions: body.mentions, ...(body.notifies && { notifies: body.notifies }), updatedAt: now, editedAt };
     return { message: body.cards ? { ...replaced, cards: body.cards } : replaced, seq };
   }
