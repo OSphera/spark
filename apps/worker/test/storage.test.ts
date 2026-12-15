@@ -339,7 +339,7 @@ describe("Durable Object SQLite or D1", () => {
       signIn("phone");
       // A link the laptop showed an hour before the update signs a tablet in after it.
       const hourAgo = Date.now() - 60 * 60_000;
-      const linked = await store.startTransferredSession("u1", "laptop", hourAgo, false, "tablet", "digest of tablet", { ip: null, userAgent: null }, new Date().toISOString());
+      const linked = await store.startTransferredSession("u1", "laptop", hourAgo, false, "tablet", "digest of tablet", { ip: null, userAgent: null }, new Date().toISOString(), null);
       return { sessions: state.storage.sql.exec("SELECT id, transfers_since FROM sessions ORDER BY id").toArray(), linked };
     });
     expect(sessions).toEqual([

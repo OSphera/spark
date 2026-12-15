@@ -57,6 +57,7 @@ import { RoomOrder } from "./room-order";
 import { SectionNameDialog } from "./section-name-dialog";
 import { SettingsLayout, workspaceSectionOf } from "./settings-navigation";
 import { CHANGES_SAVED, PageHeading, Panel, SECTION_HEADING, SettingsPage, TITLE, TITLE_LINK } from "./settings-page";
+import { SsoSetup } from "./sso-setup";
 import { TurnstileSettings } from "./turnstile-settings";
 import { TurnstileSetup } from "./turnstile-setup";
 import { HowPeopleJoin, WaysToJoin } from "./ways-to-join";
@@ -125,7 +126,8 @@ interface Props {
  *   @channel and @here, and @everyone, to administrators, as Slack's settings do, and the rooms' order for
  *   everyone, in their sections, each room linking to its settings.
  * - Membership: for administrators, the Reports list first, then who can join, with switches for Open,
- *   the join link, which they can regenerate, and Email domain, how Ember sends email, and whether Cloudflare Turnstile checks who joins,
+ *   the join link, which they can regenerate, Email domain and single sign-on, which Set up single sign-on
+ *   sets up, how Ember sends email, and whether Cloudflare Turnstile checks who joins,
  *   or for members, the links that let people in, then the administrators and members, whom
  *   administrators can make administrators or members and remove.
  * - Domain settings: for administrators, the custom domain Ember answers at.
@@ -175,6 +177,8 @@ export function WorkspaceSettingsPage({
   const [emailSetup, setEmailSetup] = useState<{ then?: () => void } | null>(null);
   const [settingUpTurnstile, setSettingUpTurnstile] = useState(false);
   const [settingUpHuddles, setSettingUpHuddles] = useState(false);
+  // Set up single sign-on, while it's open, with what to go on to once it closes with the provider saved.
+  const [ssoSetup, setSsoSetup] = useState<{ then?: () => void } | null>(null);
   const [settingUpRelay, setSettingUpRelay] = useState(false);
   const [makingSection, setMakingSection] = useState(false);
   const account = useAccount();
@@ -225,6 +229,22 @@ export function WorkspaceSettingsPage({
     );
     return () => void (stopped = true);
   }, [administrator, askForAccount, onJoinCodeChanged, onFailed]);
+
+  // Single sign-on turned on elsewhere, by an administrator who set its provider up there, which this page
+  // hasn't heard of: the provider is loaded again, for administrators, whom alone the settings tell of it,
+  // rather than the card saying none is set up.
+  const ssoOn = account.ssoJoin;
+  const ssoWasOn = useRef(ssoOn);
+  const ssoUnknown = settings?.canAdminister === true && settings.sso === null;
+  useEffect(() => {
+    const turnedOn = ssoOn && !ssoWasOn.current;
+    ssoWasOn.current = ssoOn;
+    if (!turnedOn || !ssoUnknown) return;
+    fetchWorkspaceSettings().then(
+      ({ sso }) => mounted.current && setSettings((settings) => settings && { ...settings, sso }),
+      (error: unknown) => (mounted.current || isSignedOut(error)) && onFailed(error),
+    );
+  }, [ssoOn, ssoUnknown, mounted, onFailed]);
 
   // The name, the tagline and whichever of the switches below them were moved, sent together.
   const save = (event: FormEvent) => {
@@ -364,6 +384,8 @@ export function WorkspaceSettingsPage({
   const showTurnstile = (turnstile: WorkspaceSettings["turnstile"]) => setSettings((settings) => settings && { ...settings, turnstile });
   /** Shows huddles as Set up huddles, or turning them off, changes them, which only workspace settings shows. */
   const showHuddles = (huddles: WorkspaceSettings["huddles"]) => setSettings((settings) => settings && { ...settings, huddles });
+  /** Shows the single sign-on provider as Set up single sign-on, or removing it, changes it, which only workspace settings shows. */
+  const showSso = (sso: WorkspaceSettings["sso"]) => setSettings((settings) => settings && { ...settings, sso });
 
   // Regenerate join link: no confirmation first, and no notice after.
   const regenerate = () => {
@@ -590,8 +612,22 @@ export function WorkspaceSettingsPage({
                   saveEmailDomains={saveEmailDomains}
                   onSetUpEmail={setUpEmail}
                   onSetUpTurnstile={() => setSettingUpTurnstile(true)}
+                  onSetUpSso={(then) => setSsoSetup({ then })}
+                  onSsoForgotten={showSso}
+                  onFailed={onFailed}
                   joinLink={settings.joinCode !== null && <InviteLink joinCode={settings.joinCode} onRegenerate={regenerate} regenerating={regenerating} />}
                 />
+                {ssoSetup && (
+                  <SsoSetup
+                    sso={settings.sso}
+                    onSaved={showSso}
+                    onClose={(saved) => {
+                      setSsoSetup(null);
+                      if (saved) ssoSetup.then?.();
+                    }}
+                    onFailed={onFailed}
+                  />
+                )}
                 <InviteByEmail
                   invitations={settings.invitations}
                   emails={sendsEmail(settings.email)}

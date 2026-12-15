@@ -411,7 +411,7 @@ describe("One live connection per tab outside the open room", () => {
     const welcome: WorkspaceServerFrame = {
       type: "welcome",
       you: { id: "u1", name: "Ada", administrator: true },
-      account: { name: "Ember", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
+      account: { name: "Ember", tagline: "", hideTranslationButtons: true, customStyles: "", restrictRoomCreation: false, restrictChannelMentions: false, restrictEveryoneMention: false, warnBeforeNotifying: true, logo: null, customDomain: null, joinLink: true, openSignUp: false, ssoJoin: false, emailDomainSignUp: false, emailDomains: [], navigationIcons: {}, huddles: false, huddleCameras: true, huddleScreens: true, huddleVideo: "hd" },
     };
     expect(parseServerFrame<WorkspaceServerFrame>(JSON.stringify(welcome))).toEqual(welcome);
     expect(parseServerFrame<WorkspaceServerFrame>('{"type":7}')).toBeNull();
@@ -895,11 +895,13 @@ describe("Ways to join", () => {
     expect(signsUpOpenly({ openSignUp: false })).toBe(false);
   });
 
-  it("takes no switches for Memberful or single sign-on, which Spark doesn't have", () => {
-    for (const setting of ["memberfulJoin", "memberfulSignIn", "ssoJoin", "ssoSignIn"]) {
+  it("takes Single sign-on's switch, and none for Memberful or SSO only, which Spark doesn't have", () => {
+    expect(parseAccountChanges({ settings: { ssoJoin: true } })).toEqual({ settings: { ssoJoin: true } });
+    for (const setting of ["memberfulJoin", "memberfulSignIn", "ssoSignIn"]) {
       expect(parseAccountChanges({ settings: { [setting]: false } })).toBe(`Unknown setting: ${setting}`);
     }
   });
+
 
   it("names why joining went to sign in in the sign-in page's address, and reads only the reasons it knows", () => {
     expect(signInSaying("link_off")).toBe("/session/new?joining=link_off");
