@@ -455,13 +455,22 @@ no refresh token leaves nothing to ask with, so after sign-in only a back-channe
 sign-in checks the account again. A back-channel logout ends the sessions that the provider's
 session signed in here at once, or every session an account signed in, when it names the account, of
 those signed in by the time the logout was issued, as the provider's clock has it, so that one
-delivered late, or sent again, never ends a session signed in since.
+delivered late, or sent again, never ends a session signed in since. Either way, the sessions someone
+opened with the sign-in link on their own profile end with the one that showed it, but not one opened
+with a link an administrator made for them.
+
+When someone is removed at the provider, remove them in Spark too, in the list of people under
+Membership. The provider's refusal ends their sessions and no more, since it doesn't tell someone removed
+there from someone who signed out: they stay a member, and any personal agents they made keep their
+keys, which go on reading and posting in the agents' rooms. Removing them turns their agents off for
+good. Someone suspended for leaving the allowed groups needs nothing more: their agents' keys don't
+work until they're let back in.
 
 Someone new is given the email address the provider gives only when the provider says it verified
 it, since some providers let people set their own, and otherwise joins without one, which they can
 add on their profile; their account there keeps it either way. While the provider signs someone
-without a password in, as it does while it's set up, they aren't given one: their profile offers
-none, and the Worker refuses one, since a password would be another way in that holding their
+without a password in, as it does while it's set up, they aren't given one: the Worker refuses the one
+they type on their profile, and says why, since a password would be another way in that holding their
 session was enough to make, and that removing them at the provider wouldn't close. Once the provider
 is forgotten, or its issuer changes, it no longer signs them in: an administrator's sign-in link lets
 them in, and their profile offers a first password then. Single sign-on turns itself off while
