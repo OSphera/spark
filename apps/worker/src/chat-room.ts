@@ -103,7 +103,7 @@ import { storeArriving, withPreview, type ArrivingFile, type StreamedFile } from
 import { NO_STORAGE, type Uploader } from "./files/uploads";
 import { HuddleMessage, type HuddleMessageFrame, type HuddleNow } from "./huddles/message";
 import type { Turn } from "./huddles/transcript";
-import { Huddle, HUDDLE_CHECK_MS, HUDDLE_TAG } from "./huddles/room";
+import { Huddle, HUDDLE_CHECK_MS, HUDDLE_TAG, type HuddleHeard } from "./huddles/room";
 import { base36, sortableId } from "./ids";
 import { pushesInChunks, sendPushes } from "./push/delivery";
 import { urlOf } from "./request-url";
@@ -889,6 +889,14 @@ export class ChatRoom extends DurableObject<Env> {
       const { parent, messages } = await this.storeFor(roomId).thread(parentId, HISTORY_PAGE_SIZE);
       return parent && [parent, ...messages];
     });
+  }
+
+  /**
+   * The huddle going on in room `roomId`, for a bot in the room that follows it: who's in it, and what
+   * their tabs caption of them, as it's said, after the caption `after` numbers. Null with no huddle there.
+   */
+  async botHuddle(roomId: RoomId, after?: number): Promise<HuddleHeard | null> {
+    return this.huddle.now()?.roomId === roomId ? this.huddle.heard(after) : null;
   }
 
   /**

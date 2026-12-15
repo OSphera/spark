@@ -8,7 +8,7 @@ import { startFakeSfu, type FakeSfu } from "./fake-sfu";
 // A huddle's captions, on the second test server, in a browser whose microphone is a recording of
 // someone speaking, spoken.wav, over and over, with two seconds of quiet between: "On Tuesday, Margaret
 // moved the budget meeting to the middle of October." Ada's own tab reads it, with the speech model the
-// build fetched, and Grace reads the words. The recording is a computer's voice, made for the caption
+// build fetched, Grace reads the words, and the huddle's thread keeps them. The recording is a computer's voice, made for the caption
 // check page that tried the model on people's computers before Ember had captions.
 
 test.use({ launchOptions: settingsBrowser(`--use-file-for-fake-audio-capture=${path.resolve(import.meta.dirname, "spoken.wav")}`) });
@@ -86,6 +86,8 @@ test("someone in a huddle has their own computer caption what they say, which th
   // Grace reads what Ada says, by her name, and Ada reads it as her own.
   await expect(captionsIn(gracesHuddle).filter({ hasText: /budget meeting/i })).toContainText(`${ada}:`, { timeout: 60_000 });
   await expect(captionsIn(adasHuddle).filter({ hasText: /budget meeting/i }).first()).toContainText("You:", { timeout: 30_000 });
+  // Once Ada pauses, the phrase shows whole, which is what the huddle's thread keeps: no fainter, as the words so far are.
+  await expect(captionsIn(gracesHuddle).filter({ hasText: /October/i }).and(grace.locator("li:not(:has(.opacity-80))")).first()).toBeVisible({ timeout: 30_000 });
   // Grace, whose microphone hears the same recording, isn't captioned: she hasn't asked to be.
   await expect(captionsIn(adasHuddle).filter({ hasText: her.name })).toHaveCount(0);
   // The model ran under the page's policy, which refused it nothing.
@@ -96,5 +98,11 @@ test("someone in a huddle has their own computer caption what they say, which th
   await expect(adasTile(gracesHuddle).getByLabel("Captioned")).toHaveCount(0);
   await expect(captionsIn(gracesHuddle)).toHaveCount(0);
   await expect(adasHuddle.getByRole("button", { name: "Caption what I say" })).toHaveAttribute("aria-pressed", "false");
+
+  // What she said is in the huddle's thread, beside the people in it, in her name and marked as captions, for the room to keep.
+  const thread = grace.getByRole("complementary", { name: "Huddle thread" });
+  await expect(thread.getByText(/budget meeting/i).first()).toBeVisible();
+  await expect(thread.getByText("via captions").first()).toBeVisible();
+  await expect(thread.getByText(ada).first()).toBeVisible();
   await context.close();
 });

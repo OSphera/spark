@@ -78,9 +78,10 @@ import { Transcript, type Turn } from "./transcript";
 // Whether someone's tab captions what they say is in their socket's attachment too, and the others see
 // it on their tile. The captions themselves are words their own computer made of their voice, which
 // come a couple of times a second while they speak: the room passes each to the others as it comes,
-// counts them in memory alone, and keeps nothing of a phrase while it's said. Each whole phrase goes
+// counts them in memory alone, and writes nothing of a phrase while it's said. Each whole phrase goes
 // into its person's turn of the huddle's transcript (./transcript.ts), which the room writes in the
-// huddle's thread.
+// huddle's thread. The latest captions are held in memory besides, while the huddle goes on, for a bot
+// in the room that asks what's being said now (`heard`), as an agent following the huddle does.
 //
 // The room keeps a message of each huddle among its own (./message.ts), which it brings in step as
 // people join and leave: the huddle tells it that they have, and what it is now. The huddle gives the
@@ -122,6 +123,27 @@ const TEN_SECONDS_MS = 10_000;
  * second while its person speaks, and the whole of it at each pause, which is half as many as this.
  */
 export const CAPTIONS_IN_TEN_SECONDS = 60;
+
+/** How many captions the room holds in memory for a bot that asks what's being said: the latest, each phrase once, as it last read. */
+export const CAPTIONS_HELD = 200;
+
+/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the whole phrase, and when it came. */
+export interface HeldCaption {
+  seq: number;
+  userId: UserId;
+  line: number;
+  text: string;
+  final: boolean;
+  at: string;
+}
+
+/** A huddle as a bot in its room hears it: when it started, its message, whose thread keeps what's said, who's in it, and the captions held that came after the one it names. */
+export interface HuddleHeard {
+  startedAt: string;
+  messageId?: string;
+  people: Array<{ user: User; muted: boolean; captioned: boolean }>;
+  captions: HeldCaption[];
+}
 
 /** How often a tab's person may ask everyone in the huddle to be captioned in a minute: everyone in it hears of each. */
 export const CAPTION_ASKS_A_MINUTE = 3;
@@ -459,6 +481,9 @@ export class Huddle {
   private readonly asking = new WeakMap<WebSocket, Tally>();
   /** What's been said that the huddle's thread doesn't have yet. */
   private readonly transcript: Transcript;
+  /** The latest captions, the oldest first, for a bot that asks what's being said, and the number the last of them had. */
+  private held: HeldCaption[] = [];
+  private heldSeq = 0;
   /** The tracks the SFU didn't close, once read from the object's storage. */
   private kept: Promise<Unclosed[]> | null = null;
   /** The room whose huddle the Workspace has heard of, and not yet the end of, once read from the object's storage. */
@@ -775,7 +800,36 @@ export class Huddle {
     if (!captioning) return;
     this.captioning.set(ws, captioning);
     this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final: true as const }) }, ws);
+    this.hold(user.id, line, text, final);
     if (final && text.trim() !== "" && messageId !== undefined) this.transcript.said(user, roomId, messageId, text.trim());
+  }
+
+  /**
+   * Holds a caption for a bot that asks what's being said, in place of what was held of its phrase, as
+   * the last of those held. Its number is the time it came, or one more than the last, so that the
+   * numbers go on from where they were when the room's object has come back since.
+   */
+  private hold(userId: UserId, line: number, text: string, final: boolean): void {
+    const now = Date.now();
+    this.heldSeq = Math.max(this.heldSeq + 1, now);
+    const others = this.held.filter((caption) => caption.userId !== userId || caption.line !== line);
+    this.held = [...others, { seq: this.heldSeq, userId, line, text, final, at: new Date(now).toISOString() }].slice(-CAPTIONS_HELD);
+  }
+
+  /**
+   * The huddle as a bot in the room hears it, with the captions held that came, or changed, after the
+   * one numbered `after`, or all of them, or null with nobody in a huddle here, when nothing is held either.
+   */
+  heard(after = 0): HuddleHeard | null {
+    const members = this.members();
+    const first = members[0]?.attachment;
+    if (!first) {
+      this.held = [];
+      return null;
+    }
+    const { startedAt, messageId } = first;
+    const people = members.map(({ attachment: { user, muted, captioned } }) => ({ user, muted, captioned: captioned === true }));
+    return { startedAt, ...(messageId !== undefined && { messageId }), people, captions: this.held.filter(({ seq }) => seq > after) };
   }
 
   /**

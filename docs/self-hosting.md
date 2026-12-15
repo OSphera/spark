@@ -670,16 +670,33 @@ Neither makes a sound or is kept anywhere, the huddle's bar shows no more of the
 sticker on its button, and the room passes on twenty reactions from one tab in ten seconds at most.
 
 Captions, the CC button after React, has your own computer write down what you say, for everyone in
-the huddle to read. Each person turns on their own: a speech model runs in your browser, on your
-microphone alone, and only the words it makes leave your computer, by the huddle's own connection
-to the room, which passes them to the others and keeps none. So nobody's voice goes anywhere it
-didn't go already, and nothing is sent to a transcription service. Your tile shows CC beside your
-name for as long as you're captioned, on everyone's screen. What you say shows under the people in
-the huddle, by your name, for six seconds, three lines at most: while you speak, the words so far,
-which change as the model hears more of the phrase, and once you pause, the whole phrase. Nobody
-who joins later sees what was said before, and there's no transcript afterwards. The captions are
+the huddle to read, and for the huddle's thread to keep. Each person turns on their own: a speech
+model runs in your browser, on your microphone alone, and only the words it makes leave your
+computer, by the huddle's own connection to the room. So nobody's voice goes anywhere it didn't go
+already, and nothing is sent to a transcription service. Your tile shows CC beside your name for as
+long as you're captioned, on everyone's screen. What you say shows under the people in the huddle,
+by your name, for six seconds, three lines at most: while you speak, the words so far, which change
+as the model hears more of the phrase, and once you pause, the whole phrase. The captions are
 English only, and they're a small model's, so they get words wrong, more often with several people
 talking or with unusual names.
+
+The huddle's thread is its transcript. The room writes what each captioned person says there, as
+replies in their name marked "via captions": a turn to a reply, which is what they said until they
+paused for five seconds, someone else spoke, or it came to 600 characters. Only whole phrases are
+written, never the words that changed while a phrase was said. So turning captions on means what
+you say is kept, in the room, for everyone in it to read, during the huddle and after, as the
+button says when you point at it. A turn is yours as any message is: you can edit it or delete it,
+search finds it, and a download of the room has it. It notifies nobody. Whoever isn't captioned
+isn't in the transcript, so someone who is can ask the rest: Ask everyone to turn on captions shows
+under the people once your own are on while someone else's aren't, and each of the others is then
+offered Caption what I say, to take up or not. A browser remembers that you had captions on, and
+your next huddle there starts with them, until you turn them off.
+
+An agent in the room reads the transcript as it reads any thread, with the bot API's
+`GET /bot/rooms/<room id>/messages?thread=<the huddle's message id>`, where a turn has
+`"sent_via": "captions"`. One that follows a huddle as it happens asks
+`GET /bot/rooms/<room id>/huddle`, which says who's in the huddle and what's being captioned, word by
+word ([the bot API](bot-api.md#following-a-huddle) has the details).
 
 The first time you turn captions on, your browser downloads the model from Ember itself, about 35
 MB, which the huddle counts off, and keeps it as it keeps any file, so they start sooner after
@@ -700,7 +717,8 @@ Ember serves them and browsers ask nobody else. A build that can't fetch them sa
 captions out, and so does one with `SPARK_CAPTIONS=off` in its environment. If you keep a wrangler
 config of your own, add `"!/captions/*"` to its `run_worker_first`, as `wrangler.jsonc` has it, so
 the files are served without the Worker; without it they're still served, through it. The room
-passes on sixty captions from one tab in ten seconds at most.
+passes on sixty captions from one tab in ten seconds at most, and holds the latest 200 in memory
+while the huddle goes on, for the agents that follow it.
 
 A sound plays as someone joins the huddle, yourself included, and another as someone leaves it. While
 you're the only one in it, quiet music plays on a loop, as Slack's does, from five seconds after you

@@ -19,6 +19,7 @@ curl -H 'Authorization: Bearer <bot key>' -F "attachment=@/path/to/file" https:/
 | `DELETE /bot/rooms/<room id>/messages/<message id>` | Deletes the bot's own message. |
 | `POST /bot/rooms/<room id>/messages/<message id>/boosts` | Boosts a message with the body. |
 | `DELETE /bot/rooms/<room id>/messages/<message id>/boosts/<boost id>` | Removes the bot's own boost. |
+| `GET /bot/rooms/<room id>/huddle` | Reads the huddle going on in the room: who's in it, and what's being said, as their own browsers caption it. See [Following a huddle](#following-a-huddle). |
 | `GET /bot/rooms` | Lists the rooms the bot is in, DMs too, as a JSON array of `{ "id", "name", "kind" }`, `kind` being `open`, `closed` or `direct`, and a DM's `name` null. |
 
 A room is named by its id, the last part of its address in the app, which `GET /bot/rooms` lists, not
@@ -86,3 +87,37 @@ after the `@`.
 [`examples/bot-client/`](../examples/bot-client/) is a small client, Python with only its standard
 library, that does each of these: it writes bodies with real mentions, reads and replies in threads,
 and keeps the cursors.
+
+
+## Following a huddle
+
+People in a huddle can have their own browsers caption what they say. A bot in the room reads that two
+ways.
+
+- **The record is the huddle's thread.** Every huddle has a message in its room, and the room writes
+  what each captioned person said as replies in that message's thread, in their name, a turn at a time,
+  each with `"sent_via": "captions"`. Read it with `?thread=<the huddle's message id>`, as any thread.
+  A turn is written once its person has paused for five seconds, so the thread is a few seconds behind.
+- **What's being said now** is `GET /bot/rooms/<room id>/huddle`, with the key in the `Authorization`
+  header:
+
+  ```json
+  {
+    "huddle": {
+      "started_at": "2026-12-14T17:00:00.000Z",
+      "message_id": "00mxo00twvva8hmh",
+      "people": [{ "id": "u1", "name": "Ada Lovelace", "muted": false, "captioned": true }]
+    },
+    "captions": [
+      { "seq": 1797300000123, "user_id": "u1", "line": 4, "text": "On Tuesday, Margaret moved", "final": false, "at": "2026-12-14T17:03:10.123Z" }
+    ]
+  }
+  ```
+
+  `huddle` is null when none is going on, and `message_id` is the message whose thread is the record.
+  Each caption is one phrase of one person's, named by its `line`: its `text` changes while the phrase
+  is said, and is the whole phrase once `final` is true. A phrase is listed once, as it last read, with
+  a new `seq` each time it changes. So ask again with `?after=<the largest seq you've read>`, every
+  second or two, and you're answered only what has come or changed since. The room holds the latest 200
+  captions in memory while the huddle goes on, and none once it's over. Only people whose `captioned`
+  is true are in either: someone who hasn't turned captions on isn't transcribed.
