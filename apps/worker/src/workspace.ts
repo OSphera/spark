@@ -198,6 +198,7 @@ import {
   type JoinableAccount,
   type LinkedAccount,
   type LinkedPerson,
+  type DueRefresh,
   type LoggedOut,
   type LoggedOutSessions,
   type MessagePush,
@@ -373,18 +374,18 @@ const MESSAGES_PER_PURGE = 100;
 /** How long signing in with the single sign-on provider has to come back from it: long enough to sign in there. */
 export const SSO_ROUND_TRIP_MS = 10 * 60 * 1000;
 
-/** How often the Workspace asks the single sign-on provider again whether each account linked at it still lets its person in. */
+/** How often the Workspace asks the single sign-on provider again whether it still vouches for each sign-in. */
 export const SSO_CHECK_MS = 60 * 60 * 1000;
 /** How soon it asks again when the provider didn't answer. */
 const SSO_RETRY_MS = 5 * 60 * 1000;
 /**
- * How long it keeps asking a provider that doesn't answer for an account, as while it's down, or it
- * refuses the app's secret, before it ends the sessions that account signed in, so that nobody stays
+ * How long it keeps asking a provider that doesn't answer for a sign-in, as while it's down, or it
+ * refuses the app's secret, before it ends the sessions that came with it, so that nobody stays
  * signed in for long without the provider's word.
  */
 export const SSO_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 /**
- * How many accounts the alarm asks the provider about in a run, at most: each is a request for new
+ * How many sign-ins the alarm asks the provider about in a run, at most: each is a request for new
  * tokens, and one to its userinfo endpoint, so that a run's subrequests stay well within the Free plan's.
  */
 const SSO_CHECKS_PER_RUN = 5;
@@ -6246,16 +6247,15 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
-   * Asks the single sign-on provider again about the accounts linked at it that are due, as many as a run
-   * asks about, with the refresh token each sign-in kept: one it no longer takes, as once someone has been
-   * removed or signed out there, ends the sessions that account signed in, though it suspends nobody,
-   * since a sign-out looks the same, and one it takes keeps the token it gives in its place, to ask again in an
-
-   * hour, and goes by what it says now of whether the account is in a group the card lets in by the time
-   * it answers, as a sign-in goes by it (`settleMembership`), unless the card asks about groups otherwise
-   * by then, when it's asked again in a few minutes. An account it doesn't answer for is asked again in a few
-   * minutes, for a day (`settleUnanswered`). Refresh tokens at any other issuer are forgotten, and all of
-   * them wait while there's no provider.
+   * Asks the single sign-on provider again about the sign-ins that are due, as many as a run asks about,
+   * each with the refresh token it kept: one it no longer takes, as once someone has signed out there on
+   * one device, or been removed, ends the sessions that came with that sign-in (`endUnvouched`), though it
+   * suspends nobody, since a sign-out looks the same, and one it takes keeps the token it gives in its
+   * place, to ask again in an hour, and goes by what it says now of whether the account is in a group the
+   * card lets in by the time it answers, as a sign-in goes by it (`settleMembership`), unless the card asks
+   * about groups otherwise by then, when it's asked again in a few minutes. A sign-in it doesn't answer for
+   * is asked about again in a few minutes, for a day (`settleUnanswered`). Refresh tokens at any other
+   * issuer are forgotten, and all of them wait while there's no provider.
    */
   private async checkSsoAccounts(): Promise<void> {
     const provider = await this.ssoProvider();
@@ -6264,31 +6264,33 @@ export class Workspace extends DurableObject<Env> {
     const due = await this.store.dueRefreshes(provider.issuer, Date.now(), SSO_CHECKS_PER_RUN);
     if (due.length === 0) return;
     const discovery = await discover(provider.issuer);
-    for (const { subject, sealedToken, failingSince } of due) {
+    for (const refresh of due) {
+      const { grant, subject, sealedToken } = refresh;
       const token = await unseal(this.env.SESSION_SECRET, "sso-refresh-token", sealedToken);
       if (token === null) {
-        await this.store.settleRefresh(provider.issuer, subject, sealedToken, null);
+        await this.store.forgetGrant(provider.issuer, refresh, Date.now());
         continue;
       }
       const readAt = Date.now();
       const answer = typeof discovery === "object" && discovery !== null ? await refreshTokens(provider, discovery, token) : null;
       if (answer === null || typeof discovery !== "object" || discovery === null) {
-        await this.settleUnanswered(provider.issuer, subject, sealedToken, sealedToken, failingSince, readAt);
+        await this.settleUnanswered(provider.issuer, refresh, sealedToken, readAt);
       } else if (answer === "invalid") {
-        // The provider no longer vouches for the account, as once someone is removed there, or signs out,
-        // or their token expires unused, which it doesn't say apart: the sessions it signed in end. A
-        // sign-in since, which kept a token of its own, is the provider's word after this one.
-        await this.endUnvouched(provider.issuer, subject, sealedToken, failingSince);
+        // The provider no longer vouches for the sign-in, as once someone is removed there, or signs out on
+        // that device, or its token expires unused, which it doesn't say apart: its sessions end. Another
+        // since from the same session there, which put a token of its own in this one's place, is the
+        // provider's word after this one.
+        await this.endUnvouched(provider.issuer, refresh, null);
       } else if (answer.idToken === null && discovery.userinfoEndpoint === null) {
         // Taking the refresh token is all such a provider says: the account is still there.
         const given = answer.refreshToken === null ? sealedToken : await seal(this.env.SESSION_SECRET, "sso-refresh-token", answer.refreshToken);
-        await this.store.settleRefresh(provider.issuer, subject, sealedToken, { sealedToken: given, dueAt: Date.now() + SSO_CHECK_MS });
+        await this.store.settleGrant(grant, sealedToken, { sealedToken: given, dueAt: Date.now() + SSO_CHECK_MS });
       } else {
         const given = answer.refreshToken === null ? sealedToken : await seal(this.env.SESSION_SECRET, "sso-refresh-token", answer.refreshToken);
         const claims = await claimsOf(provider, discovery, answer, null);
         // An answer whose ID token doesn't check out, or that names someone else, is no answer.
         if (claims?.sub !== subject) {
-          await this.settleUnanswered(provider.issuer, subject, sealedToken, given, failingSince, readAt);
+          await this.settleUnanswered(provider.issuer, refresh, given, readAt);
           continue;
         }
         // One at a time with sign-ins, as ending the sessions is: one that kept its token since has the
@@ -6303,7 +6305,7 @@ export class Workspace extends DurableObject<Env> {
           const current = setUp?.issuer === provider.issuer && setUp.clientId === provider.clientId ? setUp : null;
           const halfTold = current !== null && !toldAlike(provider, current);
           const dueAt = Date.now() + (halfTold ? SSO_RETRY_MS : SSO_CHECK_MS);
-          const settled = await this.store.settleRefresh(provider.issuer, subject, sealedToken, { sealedToken: given, dueAt });
+          const settled = await this.store.settleGrant(grant, sealedToken, { sealedToken: given, dueAt });
           if (!settled || current === null || halfTold) return;
           // A refreshed ID token says the groups as signing in's did, so one without them puts its person in
           // none, but a refresh without one has only the userinfo endpoint's word, which may leave them out,
@@ -6317,38 +6319,39 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
-   * Keeps asking the provider at `issuer` about the account with `subject` in a few minutes, with `keep`
-   * in place of the refresh token `asked`, while it hasn't answered for a day since `failingSince`, or
-   * now. After that, it stops asking, and the sessions the account signed in end, which signing in with
-   * it again starts anew.
+   * Keeps asking the provider at `issuer` about the sign-in `refresh` in a few minutes, with `keep` in
+   * place of the refresh token it was asked with, while it hasn't answered for a day since it began not
+   * to, or now. After that, it stops asking, and the sessions that came with the sign-in end, which
+   * signing in again starts anew.
    */
-  private async settleUnanswered(issuer: string, subject: string, asked: string, keep: string, failingSince: number | null, readAt: number): Promise<void> {
-    const since = failingSince ?? readAt;
+  private async settleUnanswered(issuer: string, refresh: DueRefresh, keep: string, readAt: number): Promise<void> {
+    const since = refresh.failingSince ?? readAt;
     if (readAt - since < SSO_GIVE_UP_MS) {
-      await this.store.settleRefresh(issuer, subject, asked, { sealedToken: keep, dueAt: Date.now() + SSO_RETRY_MS, failingSince: since });
+      await this.store.settleGrant(refresh.grant, refresh.sealedToken, { sealedToken: keep, dueAt: Date.now() + SSO_RETRY_MS, failingSince: since });
     } else {
-      console.error("The single sign-on provider hasn't answered for an account's refresh token in a day, so the sessions it signed in end.");
-      await this.endUnvouched(issuer, subject, asked, since);
-
+      console.error("The single sign-on provider hasn't answered for a sign-in's refresh token in a day, so the sessions it signed in end.");
+      await this.endUnvouched(issuer, refresh, since);
     }
   }
 
   /**
-   * Stops asking the provider at `issuer` about the account with `subject` with the refresh token `asked`,
-   * and ends the sessions it signed in, unless a sign-in has kept another token since. The keys of its
-   * person's agents wait until they sign in with it again. The sessions it signed in while the provider was asked end too, since
-   * their sign-ins kept no token of their own, without which nothing would ask after them again. Should
-   * ending them fail, the token is put back, to try again in a few minutes, as having failed since
-   * `failingSince`.
+   * Stops asking the provider at `issuer` about the sign-in `refresh`, which it refused just now, or hasn't
+   * answered for since `unansweredSince`, a day ago, and ends the sessions that came with it, unless another has kept its own token in its place since. The account's other sign-ins go on, as
+   * those on someone's other devices do, each with a token of its own, and those they've signed out of here
+   * are asked about once no other is. Once this was the last of all, every session the account signed in
+   * ends, and the keys of its person's agents wait until they sign in with it again (`endRefusedGrant`).
+   * Should ending them fail, it's asked about again in a few minutes.
    */
-  private endUnvouched(issuer: string, subject: string, asked: string, failingSince: number | null): Promise<void> {
-    // One at a time with sign-ins, so that none keeps its token between forgetting this one and ending them.
+  private endUnvouched(issuer: string, refresh: DueRefresh, unansweredSince: number | null): Promise<void> {
+    // One at a time with sign-ins, so that none keeps its token while this one's sessions end.
     return this.closingSockets(async () => {
-      if (!(await this.store.settleRefresh(issuer, subject, asked, { refusedSince: failingSince ?? Date.now() }))) return;
       try {
-        await this.endLoggedOut(issuer, { subject, sid: null, startedBy: Date.now() });
+        const linked = await this.store.linkedPerson(issuer, refresh.subject);
+        // Nobody's, as once their account here is deleted.
+        if (!linked) return await this.store.forgetGrant(issuer, refresh, Date.now());
+        await this.endSessionsOf([linked.userId], (dueAt) => this.store.endRefusedGrant(issuer, refresh, unansweredSince, CloseCode.Reconnect, dueAt));
       } catch (error) {
-        await this.store.restoreRefresh(issuer, subject, asked, Date.now() + SSO_RETRY_MS, failingSince);
+        await this.store.settleGrant(refresh.grant, refresh.sealedToken, { sealedToken: refresh.sealedToken, dueAt: Date.now() + SSO_RETRY_MS, failingSince: refresh.failingSince ?? undefined });
         throw error;
       }
     });
@@ -6362,19 +6365,27 @@ export class Workspace extends DurableObject<Env> {
    * subscriptions forgotten. Answers how many sessions it ended.
    */
   async logOutElsewhere(issuer: string, loggedOut: LoggedOut): Promise<number> {
-    return this.closingSockets(() => this.endLoggedOut(issuer, loggedOut));
+    return this.closingSockets(async () => {
+      await this.store.outrankLoggedOut(issuer, loggedOut);
+      return this.endLoggedOut(issuer, loggedOut);
+    });
   }
 
   /** The same, from inside a change that's closing sockets (`closingSockets`). */
   private async endLoggedOut(issuer: string, loggedOut: LoggedOut): Promise<number> {
     const people = await this.store.loggedOutPeople(issuer, loggedOut);
+    return this.endSessionsOf(people, (dueAt) => this.store.endLoggedOutSessions(issuer, loggedOut, CloseCode.Reconnect, dueAt));
+  }
+
+  /** Ends those of the sessions of `people` that `end` does, given when their sockets' revocations are due, closing their sockets as `logOutElsewhere` says. Answers how many it ended. */
+  private async endSessionsOf(people: UserId[], end: (dueAt: number) => Promise<LoggedOutSessions>): Promise<number> {
     if (people.length === 0) return 0;
     const now = Date.now();
     let done: LoggedOutSessions | null = null;
     try {
       done = await this.sessions.change(
         (session) => people.includes(session.user.id),
-        () => this.store.endLoggedOutSessions(issuer, loggedOut, CloseCode.Reconnect, now),
+        () => end(now),
       );
       return done.ended.length;
     } finally {
