@@ -873,8 +873,14 @@ const INSERT_IDENTITY_SESSION = `INSERT INTO sessions (id, user_id, token_digest
 /** Keeps the refresh token ?3, sealed, that a single sign-on provider gave for the account at issuer ?1 with subject ?2, to ask it again with at ?4, as a sign-in that just had its word. */
 const KEEP_REFRESH_TOKEN = `UPDATE identities SET refresh_token = ?3, refresh_due_at = ?4, refresh_failing_since = NULL WHERE issuer = ?1 AND subject = ?2`;
 
-/** Records that the provider vouches again for the account at issuer ?1 with subject ?2, as a sign-in that came without a refresh token has it. */
-const VOUCHED_FOR = `UPDATE identities SET refresh_failing_since = NULL WHERE issuer = ?1 AND subject = ?2 AND refresh_token IS NULL`;
+/** Forgets that any provider refused ?1 (`REFUSED_ELSEWHERE`), as the one that signs people in has just signed them in. */
+const FORGET_REFUSALS = `UPDATE identities SET refresh_failing_since = NULL WHERE user_id = ?1 AND refresh_token IS NULL`;
+
+/**
+ * The same, but for a refusal of the provider's that signs people in, ?2, or "" for none, which only it takes
+ * back, for someone the session with the token's digest ?3 has just signed in with a sign-in link.
+ */
+const FORGET_FORMER_REFUSALS = `${FORGET_REFUSALS} AND issuer <> ?2 AND EXISTS (SELECT 1 FROM sessions WHERE sessions.token_digest = ?3 AND sessions.user_id = ?1)`;
 
 /** What `email_links.kind` holds for an invitation, and for a link someone asked for with an address at the email domains. */
 const INVITATION = "'invitation'";
@@ -3063,7 +3069,9 @@ const ACTIVE_BOT = `SELECT ${DIRECTORY_COLUMNS}, users.bot_token, webhooks.url A
 /**
  * Whether the single sign-on provider no longer vouches for `owners`: it refused their account's refresh
  * token, or went a day without answering for it, so the token is gone while since when it failed stays,
- * until they sign in with it again.
+ * until they sign in again: with it, or once it no longer signs people in, as another provider or an
+ * administrator's sign-in link lets them. Replacing or forgetting it doesn't take its refusal back, as
+ * whoever it had removed would have their agents back with nobody having let them in.
  */
 const REFUSED_ELSEWHERE = `EXISTS (SELECT 1 FROM identities
       WHERE identities.user_id = owners.id AND identities.refresh_token IS NULL AND identities.refresh_failing_since IS NOT NULL)`;
@@ -4147,6 +4155,7 @@ export class WorkspaceStore {
     const results = await this.db.batch([
       statement(INSERT_LINKED_SESSION, sessionId, tokenDigest, client.ip, client.userAgent, now, userId, account.issuer, kept.sid),
       statement(REFRESH_IDENTITY, account.issuer, account.subject, account.name, account.emailAddress, now),
+      statement(FORGET_REFUSALS, userId),
       ...this.keepingRefresh(account, kept),
       statement(SESSION, tokenDigest),
     ]);
@@ -4154,9 +4163,9 @@ export class WorkspaceStore {
     return row ? storedSession(row) : null;
   }
 
-  /** The statement that keeps the refresh token `kept` has for `account`, to ask the provider with when it's due, or without one, that the provider vouches for it. */
+  /** The statement that keeps the refresh token `kept` has for `account`, if it has one, to ask the provider with when it's due. */
   private keepingRefresh(account: LinkedAccount, kept: SignInKept): Statement[] {
-    return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [statement(VOUCHED_FOR, account.issuer, account.subject)];
+    return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [];
   }
 
   /** The people with sessions a back-channel logout from `issuer` ends (`endLoggedOutSessions`), as it names them. */
@@ -4448,7 +4457,8 @@ export class WorkspaceStore {
    * Starts a session for someone who opened a sign-in link for them that the session `shownBy` showed
    * at `shownAt`, unless they're no longer active, or are a guest while `guests` says guests can't stay
    * signed in, or that session has ended, has ended the links it showed until then, or is neither theirs
-   * nor an active administrator's.
+   * nor an active administrator's. What a provider other than `ssoIssuer`, the one that signs people in,
+   * if any does, last said of them no longer counts.
    */
   async startTransferredSession(
     userId: UserId,
@@ -4459,11 +4469,13 @@ export class WorkspaceStore {
     tokenDigest: string,
     client: Client,
     now: string,
+    ssoIssuer: string | null,
   ): Promise<StoredSession | null> {
-    const [, [row]] = (await this.db.batch([
+    const [, , [row]] = (await this.db.batch([
       statement(INSERT_TRANSFERRED_SESSION, sessionId, tokenDigest, client.ip, client.userAgent, now, userId, guests ? 1 : 0, shownBy, shownAt),
+      statement(FORGET_FORMER_REFUSALS, userId, ssoIssuer ?? "", tokenDigest),
       statement(SESSION, tokenDigest),
-    ])) as [unknown[], SessionRow[]];
+    ])) as [unknown[], unknown[], SessionRow[]];
     return row ? storedSession(row) : null;
   }
 

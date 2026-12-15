@@ -2817,9 +2817,10 @@ export class Workspace extends DurableObject<Env> {
    * neither theirs nor an active administrator's.
    */
   async transferSession({ userId, sessionId: shownBy, shownAt }: Transfer, tokenDigest: string, client: Client, guests: boolean): Promise<Me | null> {
+    const ssoIssuer = await this.ssoIssuer();
     // On D1 a role change can overlap it, so it's remembered only if none did.
     const session = await this.sessions.keep(tokenDigest, () =>
-      this.store.startTransferredSession(userId, shownBy, shownAt, guests, sortableId(), tokenDigest, client, new Date().toISOString()),
+      this.store.startTransferredSession(userId, shownBy, shownAt, guests, sortableId(), tokenDigest, client, new Date().toISOString(), ssoIssuer),
     );
     return session && meOf(session);
   }

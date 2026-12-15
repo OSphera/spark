@@ -949,6 +949,57 @@ describe("The key of someone's own agent", () => {
     expect(await answers()).toEqual(TAKEN);
   });
 
+  /** Puts another provider in place of the one that signs people in, or forgets it, as an administrator does on the card. */
+  const REPLACEMENTS: Array<[string, (administrator: Session) => Promise<Response>]> = [
+    [
+      "replaced",
+      async (administrator) => {
+        const [fake, other] = [vi.mocked(globalThis.fetch).getMockImplementation()!, "https://other.example.com"];
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (new Request(input, init).url !== `${other}/.well-known/openid-configuration`) return fake(input, init);
+          return Response.json({ issuer: other, authorization_endpoint: `${other}/authorize`, token_endpoint: `${other}/token`, jwks_uri: `${other}/keys`, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] });
+        });
+        return saveSso(administrator, { issuer: other });
+      },
+    ],
+    ["forgotten", (administrator) => api(SSO_SETTINGS_PATH, { method: "DELETE", headers: as(administrator) })],
+  ];
+
+  it.each(REPLACEMENTS)("waits on once the provider that refused its person is %s, until they sign in as an administrator lets them", async (_, replace) => {
+    const administrator = await setUpWithSso();
+    const session = await ssoSession(katherine);
+    const { answers } = await agentOf(administrator, session);
+    const signInByLink = async () => {
+      const { transferId } = (await (await api(`/api/users/${session.user.id}`, { headers: as(administrator) })).json()) as { transferId: string };
+      expect((await api("/api/session/transfers", { method: "POST", body: JSON.stringify({ transferId }) })).status).toBe(201);
+    };
+    provider.revoked.add(katherine.sub);
+    await check();
+    // While the provider that refused them is the one that signs people in, only it takes that back.
+    await signInByLink();
+    expect(await answers()).toEqual(REFUSED);
+
+    const replaced = await replace(administrator);
+    expect(replaced.status, await replaced.clone().text()).toBe(200);
+    await runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.alarm());
+    // Another provider, or none, says nothing of them: someone removed at the last one mustn't have their agent back for it.
+    expect(await answers()).toEqual(REFUSED);
+
+    await signInByLink();
+    expect(await answers()).toEqual(TAKEN);
+  });
+
+  it("goes on working once its person signs in with the provider, whatever another they were linked at last said", async () => {
+    const administrator = await setUpWithSso();
+    const session = await ssoSession(katherine);
+    const { answers } = await agentOf(administrator, session);
+    // As someone an older Ember connected to two providers has.
+    await workspaceSql("INSERT INTO identities (issuer, subject, user_id, checked_at, created_at, updated_at, via, refresh_failing_since) VALUES ('https://old.example.com', 'k-1', ?, 1, '', '', 'sso', 1)", session.user.id);
+    expect(await answers()).toEqual(REFUSED);
+    await signedInAs(await signInWithSso(katherine));
+    expect(await answers()).toEqual(TAKEN);
+  });
+
   it("isn't held by what another provider last said, once it's replaced while it doesn't answer", async () => {
     const { answers } = await agentOf(await setUpWithSso(), await ssoSession(katherine));
     await ssoSession(dorothy);
