@@ -490,11 +490,11 @@ holds them if the provider refuses. Nor does signing out at the provider on one 
 signed in on another. A sign-in someone has signed out of in Spark alone still says, once the
 provider refuses the rest, whether it vouches for them, so one is asked about even once they've
 signed out of Spark everywhere, and their agents stop when the provider removes them. Spark keeps the
-tokens of the latest five such sign-ins without asking about them meanwhile, so one the provider has
-let expire unused by then counts as refused: if none is left that it takes, their agents wait until
-they sign in again. With a provider that gives no refresh token there's nothing to ask with, so
-nothing does. While someone is suspended for leaving the allowed groups, their agents' keys don't
-work either.
+tokens of the latest five such sign-ins, those a back-channel logout has named only after the rest,
+without asking about them meanwhile, so one the provider has let expire unused by then counts as
+refused: if none is left that it takes, their agents wait until they sign in again. With a provider
+that gives no refresh token there's nothing to ask with, so nothing does. While someone is suspended
+for leaving the allowed groups, their agents' keys don't work either.
 
 The provider doesn't tell someone removed there from someone who signed out, so they stay a member here,
 listed and in their rooms. When someone is removed at the provider for good, remove them in Spark too, in

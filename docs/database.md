@@ -780,15 +780,17 @@ Objects, D1 or speed call for something else.
   keys of that person's agents aren't taken, unless they have a password. So a row with no session
   left isn't asked about while the account has another that is, its `refresh_due_at` null, and waits
   for that one to be refused, when it says whether the provider still vouches for its person. An
-  account keeps the latest five of those. Migration 0079 kept one token for each account, in
-  `identities.refresh_token` and `refresh_due_at`, which the alarm, or the next sign-in, moves to a
-  row for all the sessions that have none, since on D1 the migration runs while the Worker from
-  before still writes them. `sessions.identity_issuer` and `identity_sid` say which provider and
-  which of its sessions signed a session in, indexed together, so a back-channel logout ends just
-  those, or, by subject, the sessions any of that account's sign-ins started, which a password's
-  sessions never are. `identities.via` says which way each account signs in, `memberful` for those
-  from before, so the Memberful site Set up Memberful keeps, while people are linked at it, is never
-  a provider's issuer.
+  account keeps the latest five of those, by `kept_at`, when its sign-in was, which signing in again
+  from the same session there renews. A back-channel logout that names the session sets it to 0, so
+  that every other comes first, but the row stays, since the refusal of an account's last is what
+  says it was removed. Migration 0079 kept one token for each account, in `identities.refresh_token`
+  and `refresh_due_at`, which the alarm, or the next sign-in, moves to a row for all the sessions
+  that have none, since on D1 the migration runs while the Worker from before still writes them.
+  `sessions.identity_issuer` and `identity_sid` say which provider and which of its sessions signed a
+  session in, indexed together, so a back-channel logout ends just those, or, by subject, the
+  sessions any of that account's sign-ins started, which a password's sessions never are.
+  `identities.via` says which way each account signs in, `memberful` for those from before, so the
+  Memberful site Set up Memberful keeps, while people are linked at it, is never a provider's issuer.
 - **Memberships are asked about, not taken from webhooks.** Memberful sends its webhooks in no
   particular order, so one only queues a check of a linked member in `membership_checks` (workspace
   migration 0038), keyed by issuer and subject, as `identities` is, which the Workspace's alarm asks

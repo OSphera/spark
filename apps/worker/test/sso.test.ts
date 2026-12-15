@@ -137,6 +137,8 @@ function fakeProvider() {
     revoked: new Set<string>(),
     /** The provider's sessions that have ended, whose refresh tokens it no longer takes, while their person's others go on. */
     ended: new Set<string>(),
+    /** The provider's sessions it doesn't answer a refresh of, while it answers the rest. */
+    silent: new Set<string>(),
     /** Whether signing in again from a session of the provider's has it refuse the refresh token it gave that session before. */
     replacing: false,
     /** Whether a refresh gives no ID token, as some providers' don't, leaving the userinfo endpoint's word. */
@@ -225,6 +227,7 @@ function fakeProvider() {
       if (form.get("grant_type") === "refresh_token") {
         await provider.refreshing;
         const given = provider.refreshTokens.get(form.get("refresh_token") ?? "");
+        if (provider.silent.has(given?.sid ?? "")) return new Response("Bad gateway", { status: 502 });
         provider.refreshTokens.delete(form.get("refresh_token") ?? "");
         return given && !provider.revoked.has(given.sub) && !provider.ended.has(given.sid ?? "") ? tokensFor(given.sub, given.sid, null) : Response.json({ error: "invalid_grant" }, { status: 400 });
       }
@@ -1582,6 +1585,72 @@ describe("Someone signed in on more than one device", () => {
     expect(await refusedSince()).toBeNull();
   });
 
+  it("keeps the token of a sign-in they left here that they last signed in to again, rather than of an earlier one", async () => {
+    await setUpWithSso();
+    await onDevice("desk");
+    await signOut(await onDevice("laptop"));
+    for (const day of [1, 2, 3, 4, 5]) await signOut(await onDevice(`day ${day}`));
+    await signOut(await onDevice("laptop"));
+    await check();
+    expect((await grants()).map(({ sid }) => sid).sort()).toEqual(["day 2", "day 3", "day 4", "day 5", "desk", "laptop"]);
+  });
+
+  it("is asked about by the sign-in they last signed in to again, once they've signed out of them all here", async () => {
+    await setUpWithSso();
+    await signOut(await onDevice("laptop"));
+    await signOut(await onDevice("phone"));
+    await signOut(await onDevice("laptop"));
+    await check();
+    expect(await askedAbout()).toEqual(["laptop"]);
+  });
+
+  it("gives up the token of a session the provider says ended before any that's still good, signed out of here or not", async () => {
+    await setUpWithSso();
+    await onDevice("desk");
+    for (const day of [1, 2, 3, 4, 5]) await signOut(await onDevice(`day ${day}`));
+    await check();
+    // One they've signed out of here already, and one they haven't.
+    await sendLogout({ sid: "day 4" });
+    await signOut(await onDevice("day 6"));
+    await check();
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["desk", "day 1", "day 2", "day 3", "day 5", "day 6"]);
+    await onDevice("day 7");
+    await sendLogout({ sid: "day 7" });
+    await check();
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["desk", "day 1", "day 2", "day 3", "day 5", "day 6"]);
+  });
+
+  it("keeps a token from since the provider says its session ended, as a logout delivered late would name", async () => {
+    await setUpWithSso();
+    await onDevice("desk");
+    await signOut(await onDevice("laptop"));
+    for (const day of [1, 2, 3, 4]) await signOut(await onDevice(`day ${day}`));
+    await sendLogout({ sid: "laptop", iat: now() - 5 * 60 });
+    await signOut(await onDevice("day 5"));
+    await signOut(await onDevice("laptop"));
+    await sendLogout({ sid: "laptop", iat: now() - 5 * 60 });
+    await check();
+    expect((await grants()).map(({ sid }) => sid)).toContain("laptop");
+  });
+
+  it("gives the sign-ins they left a day of their own to be answered for, once the provider refuses one it hadn't answered for", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    await signOut(laptop);
+    await check();
+    // It hadn't answered for the phone's for a day, and refuses it now, though the laptop's next try fails.
+    await workspaceSql("UPDATE identity_grants SET refresh_failing_since = ? WHERE sid = 'phone'", Date.now() - SSO_GIVE_UP_MS - 1);
+    provider.ended.add("phone");
+    provider.silent.add("laptop");
+    await check();
+    expect(await signsIn(phone)).toBe(false);
+    expect(await refusedSince()).toBeNull();
+    const [left, ...rest] = await grants();
+    expect(rest).toEqual([]);
+    expect(left!.sid).toBe("laptop");
+    expect(left!.refresh_failing_since).toBeGreaterThan(Date.now() - 60 * 1000);
+  });
+
   it("isn't given another day by the sign-ins they left once the provider has gone one without answering", async () => {
     await setUpWithSso();
     const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
@@ -1671,6 +1740,19 @@ describe("Someone signed in on more than one device", () => {
     await check();
     expect(await signedIn(...before, again)).toEqual([true, true, true]);
     expect(await refusedSince()).toBeNull();
+  });
+
+  it("takes the one token kept from before for no other session's than the last sign-in's, though that has another since", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    // A Worker from before signs them in on the phone again as the deploy ends: its token is with the account,
+    // and neither session has a grant, but the phone's sign-in since the new one began has.
+    await workspaceSql("UPDATE identities SET (refresh_token, refresh_due_at) = (SELECT refresh_token, refresh_due_at FROM identity_grants WHERE sid = 'phone')");
+    await workspaceSql("DELETE FROM identity_grants WHERE sid = 'laptop'");
+    await workspaceSql("UPDATE sessions SET identity_grant = NULL");
+    await runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.alarm());
+    expect((await grants()).map(({ sid }) => sid).sort()).toEqual(["phone", null].sort());
+    expect(await signedIn(laptop, phone)).toEqual([true, true]);
   });
 
   it("leaves no token of an account that a Worker from before deleted, which knows nothing of them", async () => {
