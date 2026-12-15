@@ -12,7 +12,7 @@ import type { RoomId, User, UserId } from "@ember/protocol";
 // most before it's written. Turns are written in the order they began, so one that waits holds up
 // those after it, and the thread has what was said in the order it was.
 
-/** How long after someone's last phrase their turn is over. */
+/** How long after someone was last heard, in a whole phrase or in one they're still saying, their turn is over. */
 export const TURN_PAUSE_MS = 5_000;
 /** How many characters a turn is over from, however its person goes on. */
 export const TURN_LENGTH = 600;
@@ -74,14 +74,15 @@ export class Transcript {
     if (better) phrase.waiting = setTimeout(() => this.giveUp(user.id, phrase), BETTER_WAIT_MS);
     turn.phrases.push(phrase);
     const going = turn;
-    this.over(going);
-    if (textOf(going).length < TURN_LENGTH) {
-      going.pause = setTimeout(() => {
-        this.over(going);
-        this.writeReady();
-      }, TURN_PAUSE_MS);
-    }
+    if (textOf(going).length < TURN_LENGTH) this.goOn(going);
+    else this.over(going);
     this.writeReady();
+  }
+
+  /** Has `userId`'s turn go on, as they're heard saying a phrase that isn't whole yet, which can take longer than a pause does. */
+  speaking(userId: UserId): void {
+    const turn = this.turns.at(-1);
+    if (turn && turn.user.id === userId && turn.pause !== null) this.goOn(turn);
   }
 
   /** Writes what `userId` has said, as when they stop being captioned, or leave: no better text of it is to come. */
@@ -115,6 +116,15 @@ export class Transcript {
     return this.turnsOf(userId)
       .flatMap(({ phrases }) => phrases)
       .find((phrase) => phrase.line === line && phrase.waiting !== null);
+  }
+
+  /** Has `turn` go on until its person has paused from now. */
+  private goOn(turn: Unwritten): void {
+    this.over(turn);
+    turn.pause = setTimeout(() => {
+      this.over(turn);
+      this.writeReady();
+    }, TURN_PAUSE_MS);
   }
 
   /** Has `turn` go on no longer. */

@@ -27,6 +27,25 @@ describe("A huddle's transcript", () => {
     expect(written).toEqual(["ada: One Two three"]);
   });
 
+  it("goes on with a turn while its person is heard saying a phrase, however long that takes, and ends it once they've paused", () => {
+    say(ada, 0, "I found a basket");
+    for (let heard = 0; heard < 3; heard++) {
+      vi.advanceTimersByTime(TURN_PAUSE_MS - 1);
+      transcript.speaking(ada.id);
+    }
+    say(ada, 1, "on the passenger seat.");
+    vi.advanceTimersByTime(TURN_PAUSE_MS - 1);
+    expect(written).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(written).toEqual(["ada: I found a basket on the passenger seat."]);
+    // Someone heard with no turn going on begins none, and goes on with nobody else's.
+    transcript.speaking(ada.id);
+    say(grace, 0, "Zucchini?");
+    transcript.speaking(ada.id);
+    vi.advanceTimersByTime(TURN_PAUSE_MS);
+    expect(written.slice(1)).toEqual(["grace: Zucchini?"]);
+  });
+
   it("writes turns in the order they began, though a later one is ready first", () => {
     say(ada, 0, "Won", true);
     say(grace, 0, "Yes.");

@@ -803,7 +803,8 @@ export class Huddle {
     this.captioning.set(ws, captioning);
     this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final }), ...(whole && { whole }) }, ws);
     this.hold({ userId: user.id, line, text, final: final === true, ...(whole && !final && { whole }) });
-    if ((final || whole) && messageId !== undefined) this.transcript.said(user, roomId, messageId, line, text.trim(), !final);
+    if (!final && !whole) this.transcript.speaking(user.id);
+    else if (messageId !== undefined) this.transcript.said(user, roomId, messageId, line, text.trim(), !final);
   }
 
   /** Has what `userId` said be all there is of it, as they stop being captioned, or leave: no better text of a phrase is to come, so the transcript has each as it reads, and so does a bot. */
