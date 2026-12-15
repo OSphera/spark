@@ -676,14 +676,17 @@ computer, by the huddle's own connection to the room. So nobody's voice goes any
 already, and nothing is sent to a transcription service. Your tile shows CC beside your name for as
 long as you're captioned, on everyone's screen. What you say shows under the people in the huddle,
 by your name, for six seconds, three lines at most: while you speak, the words so far, which change
-as the model hears more of the phrase, and once you pause, the whole phrase. The captions are
-English only, and they're a small model's, so they get words wrong, more often with several people
+as the model hears more of the phrase, and once you pause, the whole phrase. On a computer with
+enough to spare, a larger model then reads the whole phrase once more, and what it makes of it takes
+the place of the first a moment later, here and in the thread. The captions are
+English only, and they're small models', so they get words wrong, more often with several people
 talking or with unusual names.
 
 The huddle's thread is its transcript. The room writes what each captioned person says there, as
 replies in their name marked "via captions": a turn to a reply, which is what they said until they
-paused for five seconds, someone else spoke, or it came to 600 characters. Only whole phrases are
-written, never the words that changed while a phrase was said. So turning captions on means what
+paused for five seconds, someone else spoke, or it came to 600 characters. A phrase the larger model
+is reading again is waited for, eight seconds at most. Only whole phrases are
+written, as they last read, never the words that changed while a phrase was said. So turning captions on means what
 you say is kept, in the room, for everyone in it to read, during the huddle and after, as the
 button says when you point at it. A turn is yours as any message is: you can edit it or delete it,
 search finds it, and a download of the room has it. It notifies nobody. Whoever isn't captioned
@@ -701,7 +704,9 @@ word ([the bot API](bot-api.md#following-a-huddle) has the details).
 The first time you turn captions on, your browser downloads the model from Ember itself, about 35
 MB, which the huddle counts off, and keeps it as it keeps any file, so they start sooner after
 that. Captioning took about half of one processor core while someone spoke, on the fast laptop it
-was measured on. A
+was measured on. The larger model, another 63 MB, comes only once your captions have shown that your
+computer keeps up with plenty to spare, while they go on, and goes again, without a word, should it
+not keep up after all. A phone does without it. A
 computer that can't keep up with reading a phrase while it's said shows each phrase after its pause
 instead, and one that can't keep up with that turns your captions off and tells you so. There's no
 other way to be captioned yet: a server that would caption whoever's computer can't is planned, and
@@ -709,9 +714,9 @@ not built, since it would send their voice out of the huddle, which is a differe
 one. A phone has captions in More's menu. The button is there only in a browser that can run the
 model: one with WebAssembly, workers and an audio worklet.
 
-The model is Moonshine's tiny one (Useful Sensors, MIT license), run by transformers.js (Apache
+The models are Moonshine's tiny and base ones (Useful Sensors, MIT license), run by transformers.js (Apache
 2.0) on ONNX Runtime Web (MIT). They aren't in Ember's repository: `pnpm build` fetches them the first
-time, about 60 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
+time, about 125 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
 SHA-256 (`apps/web/caption-files.ts`), and puts them under `/captions/` in the built app, so your
 Ember serves them and browsers ask nobody else. A build that can't fetch them says so and leaves
 captions out, and so does one with `SPARK_CAPTIONS=off` in its environment. If you keep a wrangler

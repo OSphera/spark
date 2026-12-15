@@ -7,8 +7,8 @@ import { startFakeSfu, type FakeSfu } from "./fake-sfu";
 
 // A huddle's captions, on the second test server, in a browser whose microphone is a recording of
 // someone speaking, spoken.wav, over and over, with two seconds of quiet between: "On Tuesday, Margaret
-// moved the budget meeting to the middle of October." Ada's own tab reads it, with the speech model the
-// build fetched, Grace reads the words, and the huddle's thread keeps them. The recording is a computer's voice, made for the caption
+// moved the budget meeting to the middle of October." Ada's own tab reads it, with the speech models the
+// build fetched, the larger one once the computer has shown it has enough to spare, Grace reads the words, and the huddle's thread keeps them. The recording is a computer's voice, made for the caption
 // check page that tried the model on people's computers before Ember had captions.
 
 test.use({ launchOptions: settingsBrowser(`--use-file-for-fake-audio-capture=${path.resolve(import.meta.dirname, "spoken.wav")}`) });
@@ -45,6 +45,14 @@ test("someone in a huddle has their own computer caption what they say, which th
   const ada = (await administratorSession(request)).user.name;
   /** What the policy keeps a page from, which it tells the console. */
   const refused: string[] = [];
+  /** The captions Ada's tab sends the room. */
+  const sent: Array<{ line: number; text: string; final?: true; whole?: true }> = [];
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      const frame = JSON.parse(String(payload)) as { type: string } & (typeof sent)[number];
+      if (frame.type === "huddle.caption") sent.push(frame);
+    }),
+  );
   page.on("console", (message) => void (/Content Security Policy/i.test(message.text()) && refused.push(message.text())));
 
   // Ada starts the room's huddle, and Grace, who joins Ember with the join link, joins it.
@@ -77,6 +85,7 @@ test("someone in a huddle has their own computer caption what they say, which th
 
   // Ada turns her captions on. The model comes from Ember itself, and once it has, her tile says she's captioned, on Grace's page as on hers.
   const captionModel = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/decoder_model_merged_quantized.onnx"));
+  const largerModel = [1, 2].map((piece) => page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(`/moonshine-base/onnx/decoder_model_merged_quantized.onnx.${piece}`), { timeout: 120_000 }));
   const captionWorker = page.waitForResponse((response) => /\/assets\/huddle-caption-worker-/.test(new URL(response.url()).pathname));
   await adasHuddle.getByRole("button", { name: "Caption what I say" }).click();
   expect(new URL((await captionModel).url()).origin).toBe(new URL(page.url()).origin);
@@ -92,6 +101,13 @@ test("someone in a huddle has their own computer caption what they say, which th
   await expect(captionsIn(adasHuddle).filter({ hasText: /budget meeting/i }).first()).toContainText("You:", { timeout: 30_000 });
   // Once Ada pauses, the phrase shows whole, which is what the huddle's thread keeps: no fainter, as the words so far are.
   await expect(captionsIn(gracesHuddle).filter({ hasText: /October/i }).and(grace.locator("li:not(:has(.opacity-80))")).first()).toBeVisible({ timeout: 30_000 });
+  // This computer has enough to spare, so a larger model comes, from Ember too, in the pieces it's served in, and each whole phrase is read again, and then is final.
+  const rereadOf = () => sent.find(({ line, whole }) => whole && sent.some((later) => later.line === line && later.final))?.line;
+  await expect.poll(rereadOf, { timeout: 90_000 }).toBeDefined();
+  const reread = sent.filter(({ line, final, whole }) => line === rereadOf() && (final || whole));
+  expect(reread.map(({ final, whole }) => ({ final, whole }))).toEqual([{ whole: true }, { final: true }]);
+  expect(reread[1]!.text).toMatch(/budget meeting to the middle of October/i);
+  expect((await Promise.all(largerModel)).map((response) => [new URL(response.url()).origin, response.status()])).toEqual([1, 2].map(() => [new URL(page.url()).origin, 200]));
   // Grace, whose microphone hears the same recording, isn't captioned: she hasn't asked to be.
   await expect(captionsIn(adasHuddle).filter({ hasText: her.name })).toHaveCount(0);
   // The model ran under those policies, which refused it nothing.
@@ -109,4 +125,42 @@ test("someone in a huddle has their own computer caption what they say, which th
   await expect(thread.getByText("via captions").first()).toBeVisible();
   await expect(thread.getByText(ada).first()).toBeVisible();
   await context.close();
+});
+
+test("someone's captions go on as they were when the larger model that would read them again doesn't come", async ({ page, context, request }) => {
+  test.slow();
+  const headers = await asAdministrator(request);
+  const saved = await request.put("/api/account/huddles", { data: SFU_APP, headers });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const created = await request.post("/api/rooms", { data: { kind: "open", name: `Captions ${crypto.randomUUID().slice(0, 8)}` }, headers });
+  expect(created.status(), await created.text()).toBe(201);
+  const { room } = (await created.json()) as { room: TestRoom };
+  const sent: Array<{ final?: true; whole?: true }> = [];
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      const frame = JSON.parse(String(payload)) as { type: string } & (typeof sent)[number];
+      if (frame.type === "huddle.caption") sent.push(frame);
+    }),
+  );
+  let refused = 0;
+  await context.route("**/captions/models/moonshine-base/**", (route) => {
+    refused++;
+    return route.fulfill({ status: 404 });
+  });
+
+  await useOwnAddress(page);
+  await page.goto(`/rooms/${room.id}`);
+  await signInAsAdministrator(page);
+  await page.getByRole("button", { name: "Start huddle", exact: true }).click();
+  await page.getByRole("dialog", { name: `Start a huddle in ${room.name}` }).getByRole("button", { name: "Start Huddle" }).click();
+  const huddle = huddleOpened(page, room);
+  await huddle.getByRole("button", { name: "Caption what I say" }).click();
+  await expect.poll(() => refused, { timeout: 90_000 }).toBeGreaterThan(0);
+
+  // Each phrase is still final as it first reads, with none said to be read again, and captions stay on.
+  const finals = () => sent.filter(({ final }) => final).length;
+  const before = finals();
+  await expect.poll(finals, { timeout: 60_000 }).toBeGreaterThan(before + 1);
+  expect(sent.filter(({ whole }) => whole)).toEqual([]);
+  await expect(huddle.getByRole("button", { name: "Stop captioning what I say" })).toHaveAttribute("aria-pressed", "true");
 });

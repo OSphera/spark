@@ -39,6 +39,9 @@ function paceAt(pace: Exclude<CaptionPace, "behind">, load: number): CaptionPace
   return load < LIVE_AGAIN_LOAD ? "live" : "pauses";
 }
 
+/** Whether a computer reads phrases while they're said with enough to spare to read each whole one again, with a model about twice as slow. */
+export const hasToSpare = ({ pace, load, readings }: Paced) => pace === "live" && readings >= JUDGED_AFTER && load < LIVE_AGAIN_LOAD;
+
 /**
  * How a tab keeps up once it has read `seconds` of speech in `ms`, having kept up as `paced` until
  * then. It changes pace a step at a time, and is judged afresh at each, over as many readings again,

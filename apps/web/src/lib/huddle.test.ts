@@ -3759,11 +3759,19 @@ describe("Captions in a huddle", () => {
     // What they say goes to the room, and shows on their own page as it does on everyone's.
     captioner().heard.said(0, "Ask not", false);
     captioner().heard.said(0, "Ask not what your country can do for you", true);
+    // A phrase that's read again is whole first, and then as it's read better.
+    captioner().heard.said(1, "Ask what you can dew", false, true);
+    captioner().heard.said(1, "Ask what you can do", true);
     expect(room.take()).toEqual([
       { type: "huddle.caption", line: 0, text: "Ask not" },
       { type: "huddle.caption", line: 0, text: "Ask not what your country can do for you", final: true },
+      { type: "huddle.caption", line: 1, text: "Ask what you can dew", whole: true },
+      { type: "huddle.caption", line: 1, text: "Ask what you can do", final: true },
     ]);
-    expect(shown()).toEqual([[ada.id, 0, "Ask not what your country can do for you."]]);
+    expect(shown()).toEqual([
+      [ada.id, 0, "Ask not what your country can do for you."],
+      [ada.id, 1, "Ask what you can do."],
+    ]);
     await wait(CAPTION_SHOWS_MS);
     expect(shown()).toEqual([]);
   });
@@ -3775,6 +3783,8 @@ describe("Captions in a huddle", () => {
     room.receive({ type: "huddle.changed", person: person(grace, { captioned: true }) });
     room.receive({ type: "huddle.captioned", userId: linus.id, line: 0, text: "Unseen too" });
     room.receive({ type: "huddle.captioned", userId: grace.id, line: 1, text: "Well" });
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 1, text: "Well, yellow", whole: true });
+    expect(shown()).toEqual([[grace.id, 1, "Well, yellow."]]);
     room.receive({ type: "huddle.captioned", userId: grace.id, line: 1, text: "Well, hello", final: true });
     room.receive({ type: "huddle.captioned", userId: grace.id, line: 2, text: "How" });
     expect(shown()).toEqual([

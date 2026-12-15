@@ -923,10 +923,10 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
         socket.send({ type: "huddle.captions", on: true });
         show({ captioning: "live" });
       },
-      said(line, text, final) {
+      said(line, text, final, whole) {
         nextLine = Math.max(nextLine, line + 1);
-        if (huddle.you) captions.show(huddle.you.id, line, text, final);
-        socket.send({ type: "huddle.caption", line, text, ...(final && { final: true as const }) });
+        if (huddle.you) captions.show(huddle.you.id, line, text, final, whole);
+        socket.send({ type: "huddle.caption", line, text, ...(final && { final: true as const }), ...(whole && { whole: true as const }) });
       },
       paced(pace) {
         if (pace !== "behind") {
@@ -1266,7 +1266,7 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
         if (huddle.people.some(({ user }) => user.id === frame.userId)) reactions.show(frame.userId, frame.emoji);
         return;
       case "huddle.captioned":
-        if (huddle.people.some(({ user, captioned }) => user.id === frame.userId && captioned)) captions.show(frame.userId, frame.line, frame.text, frame.final === true);
+        if (huddle.people.some(({ user, captioned }) => user.id === frame.userId && captioned)) captions.show(frame.userId, frame.line, frame.text, frame.final === true, frame.whole === true);
         return;
       case "huddle.captions.asked": {
         // Offered only where the tab could take it up: it captions nobody already, can, and has a microphone to hear.

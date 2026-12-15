@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
-import { CAPTION_FILES, captionFilesKept, fetchCaptionFiles, servedCaptionFile } from "./caption-files.ts";
+import { CAPTION_PATHS, captionFilesKept, fetchCaptionFiles, servedCaptionFile } from "./caption-files.ts";
 import { APP_VERSION_PATH, assetsInHtml, type AppVersion } from "./src/lib/updates.ts";
 
 /**
@@ -73,7 +73,7 @@ function emojiData(): Plugin {
 }
 
 /**
- * Serves what a huddle's captions run on, a speech model and its runtime, at /captions/, from this
+ * Serves what a huddle's captions run on, two speech models and their runtime, at /captions/, from this
  * origin, since the policy of the worker that runs them keeps it from asking anyone else (public/_headers): the files
  * caption-files.ts names, which it fetches the first time, each checked against its hash, and keeps in
  * .captions/. The app is told whether it has them (`__CAPTIONS__`), and offers captions only then: where
@@ -88,7 +88,7 @@ function captions(): Plugin {
   const fetched = async () => {
     if (process.env.SPARK_CAPTIONS === "off") return false;
     if (captionFilesKept(kept)) return true;
-    console.log("Fetching what huddles' captions run on, about 60 MB, which is kept in apps/web/.captions for the builds after this one.");
+    console.log("Fetching what huddles' captions run on, about 125 MB, which is kept in apps/web/.captions for the builds after this one.");
     return fetchCaptionFiles(kept).then(
       () => true,
       (error: unknown) => {
@@ -108,7 +108,7 @@ function captions(): Plugin {
       const read = new Map<string, Buffer | null>();
       server.middlewares.use((request, response, next) => {
         const served = request.url?.split("?")[0] ?? "";
-        if (!has || !CAPTION_FILES.some((file) => file.served === served)) return next();
+        if (!has || !CAPTION_PATHS.includes(served)) return next();
         if (!read.has(served)) read.set(served, servedCaptionFile(kept, served));
         const bytes = read.get(served);
         if (!bytes) return next();
@@ -119,7 +119,7 @@ function captions(): Plugin {
     },
     writeBundle({ dir }) {
       if (!has) return;
-      for (const { served } of CAPTION_FILES) {
+      for (const served of CAPTION_PATHS) {
         const to = path.join(dir!, served);
         mkdirSync(path.dirname(to), { recursive: true });
         writeFileSync(to, servedCaptionFile(kept, served)!);
