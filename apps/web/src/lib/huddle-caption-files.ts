@@ -1,8 +1,8 @@
 // What a huddle's captions run on, which this origin serves under /captions/: Moonshine's tiny speech
 // model (Useful Sensors', MIT), in the ONNX files onnx-community publishes of it, and what runs it,
 // transformers.js (Hugging Face's, Apache 2.0) on ONNX Runtime Web's WebAssembly (Microsoft's, MIT).
-// The page's Content-Security-Policy keeps it from asking anyone else for them, and nobody else hears
-// who turns captions on. The build fetches them, each checked against its hash (caption-files.ts beside
+// The policy of the worker that runs them (public/_headers) keeps it from asking anyone else for them,
+// or for anything, and nobody else hears who turns captions on. The build fetches them, each checked against its hash (caption-files.ts beside
 // vite.config.ts), and a build that couldn't has no captions (`canCaption` in huddle-captions.ts).
 
 /** Where the files are served. */

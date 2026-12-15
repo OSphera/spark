@@ -12,7 +12,9 @@ import { CAPTION_RATE, phrasesOf, type Phrase, type Phrases } from "./huddle-cap
 // the computer can't keep up with more, or stops (huddle-caption-pace.ts).
 //
 // The microphone's sound comes from the audio engine's thread over a port (huddle-caption-tap.ts),
-// and stays here: only words leave the worker.
+// and stays here: only words leave the worker. Its script is served with a policy of its own
+// (public/_headers), which a worker goes by in place of its page's: it may load scripts and ask for
+// files from this origin alone, and compile WebAssembly, which no page may.
 
 /** What the page tells the worker. */
 export type CaptionWorkerOrder =

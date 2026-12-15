@@ -979,9 +979,10 @@ What a self-hoster should know, beyond keeping the setup password and link to th
   every R2 bucket included, so trim it, as [The build's token](#the-builds-token) says.
 - Every answer carries a `Content-Security-Policy` beside Rails' headers: scripts only from your
   Worker and from Cloudflare Web Analytics' beacon, images from any HTTPS site, since link previews
-  show their page's image, and no page of Ember's in a frame elsewhere. The app's own page also lets
-  its scripts compile WebAssembly (`'wasm-unsafe-eval'`), which a huddle's captions run their speech
-  model as, from files your Worker serves: it lets in no script from anywhere else. Cloudflare adds the beacon to
+  show their page's image, and no page of Ember's in a frame elsewhere. The worker that captions a
+  huddle has a policy of its own, since a worker goes by its own script's and not its page's
+  (`apps/web/public/_headers`): scripts and requests from your Ember alone, and WebAssembly
+  (`'wasm-unsafe-eval'`), which the speech model runs as. No page's policy allows that. Cloudflare adds the beacon to
   Ember's pages when Ember has a custom domain in a zone with
   [Web Analytics](https://developers.cloudflare.com/web-analytics/) on, and it measures how fast pages
   load and respond for the people who open them. When the policy gets in the way of something in a browser, the

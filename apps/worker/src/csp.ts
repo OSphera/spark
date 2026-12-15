@@ -38,28 +38,26 @@ const WEB_ANALYTICS_BEACON = "https://static.cloudflareinsights.com/beacon.min.j
  * The policy for an answer to `request`, letting its page run the inline scripts whose SHA-256
  * hashes, in base64, are `scriptHashes`, and, with `turnstile`, Turnstile's check. Sockets name the
  * host, since Safari reads `'self'` as the page's own scheme alone, and on plain HTTP, as `wrangler dev`
- * serves it, previews' images may load over plain HTTP too. With `wasm`, its scripts may compile
- * WebAssembly (`'wasm-unsafe-eval'`), as the app's page lets them: a huddle's captions run their speech
- * model as WebAssembly, from files this origin serves, and it lets a script run nothing else it
- * couldn't. Written once for each host, scheme, set of hashes and what it lets, since every answer gets one.
+ * serves it, previews' images may load over plain HTTP too. Written once for each host, scheme, set of
+ * hashes and check, since every answer gets one.
  */
-export function contentSecurityPolicy(request: Request, scriptHashes: readonly string[] = [], turnstile = false, wasm = false): string {
+export function contentSecurityPolicy(request: Request, scriptHashes: readonly string[] = [], turnstile = false): string {
   const { host } = urlOf(request);
   const https = isHttps(request);
-  const key = `${https ? "https" : "http"} ${host} ${scriptHashes.join(" ")}${turnstile ? " turnstile" : ""}${wasm ? " wasm" : ""}`;
+  const key = `${https ? "https" : "http"} ${host} ${scriptHashes.join(" ")}${turnstile ? " turnstile" : ""}`;
   let policy = policies.get(key);
   if (policy === undefined) {
-    policy = writePolicy(host, https, scriptHashes, turnstile, wasm);
+    policy = writePolicy(host, https, scriptHashes, turnstile);
     if (policies.size >= MAX_POLICIES) policies.delete(policies.keys().next().value!);
     policies.set(key, policy);
   }
   return policy;
 }
 
-function writePolicy(host: string, https: boolean, scriptHashes: readonly string[], turnstile: boolean, wasm: boolean): string {
+function writePolicy(host: string, https: boolean, scriptHashes: readonly string[], turnstile: boolean): string {
   return [
     "default-src 'self'",
-    [`script-src 'self'${wasm ? " 'wasm-unsafe-eval'" : ""}`, WEB_ANALYTICS_BEACON, ...scriptHashes.map((hash) => `'sha256-${hash}'`), ...(turnstile ? [TURNSTILE_ORIGIN] : [])].join(" "),
+    ["script-src 'self'", WEB_ANALYTICS_BEACON, ...scriptHashes.map((hash) => `'sha256-${hash}'`), ...(turnstile ? [TURNSTILE_ORIGIN] : [])].join(" "),
     ...(turnstile ? [`frame-src ${TURNSTILE_ORIGIN}`] : []),
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' https:${https ? "" : " http:"} data: blob:`,

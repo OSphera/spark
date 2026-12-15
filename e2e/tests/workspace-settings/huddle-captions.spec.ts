@@ -77,8 +77,12 @@ test("someone in a huddle has their own computer caption what they say, which th
 
   // Ada turns her captions on. The model comes from Ember itself, and once it has, her tile says she's captioned, on Grace's page as on hers.
   const captionModel = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/decoder_model_merged_quantized.onnx"));
+  const captionWorker = page.waitForResponse((response) => /\/assets\/huddle-caption-worker-/.test(new URL(response.url()).pathname));
   await adasHuddle.getByRole("button", { name: "Caption what I say" }).click();
   expect(new URL((await captionModel).url()).origin).toBe(new URL(page.url()).origin);
+  // The worker that hears her microphone has a policy of its own, which keeps it to this origin, and the page's lets no script compile WebAssembly.
+  expect((await captionWorker).headers()["content-security-policy"]).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; report-uri /csp-report");
+  expect((await page.request.get(`/rooms/${room.id}`)).headers()["content-security-policy"]).not.toContain("wasm-unsafe-eval");
   await expect(adasHuddle.getByRole("button", { name: "Stop captioning what I say" })).toHaveAttribute("aria-pressed", "true");
   await expect(adasTile(gracesHuddle).getByLabel("Captioned")).toBeVisible({ timeout: 60_000 });
   await expect(adasTile(adasHuddle).getByLabel("Captioned")).toBeVisible();
@@ -90,7 +94,7 @@ test("someone in a huddle has their own computer caption what they say, which th
   await expect(captionsIn(gracesHuddle).filter({ hasText: /October/i }).and(grace.locator("li:not(:has(.opacity-80))")).first()).toBeVisible({ timeout: 30_000 });
   // Grace, whose microphone hears the same recording, isn't captioned: she hasn't asked to be.
   await expect(captionsIn(adasHuddle).filter({ hasText: her.name })).toHaveCount(0);
-  // The model ran under the page's policy, which refused it nothing.
+  // The model ran under those policies, which refused it nothing.
   expect(refused).toEqual([]);
 
   // Ada stops, which takes the mark from her tile, and her words from under the people.

@@ -74,7 +74,7 @@ function emojiData(): Plugin {
 
 /**
  * Serves what a huddle's captions run on, a speech model and its runtime, at /captions/, from this
- * origin, since the page's Content-Security-Policy keeps it from asking anyone else: the files
+ * origin, since the policy of the worker that runs them keeps it from asking anyone else (public/_headers): the files
  * caption-files.ts names, which it fetches the first time, each checked against its hash, and keeps in
  * .captions/. The app is told whether it has them (`__CAPTIONS__`), and offers captions only then: where
  * they couldn't be fetched, as without a network, the build says so and goes on without captions, as

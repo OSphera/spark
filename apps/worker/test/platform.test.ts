@@ -45,9 +45,6 @@ const WEB_ANALYTICS_BEACON = "https://static.cloudflareinsights.com/beacon.min.j
 const POLICY =
   `default-src 'self'; script-src 'self' ${WEB_ANALYTICS_BEACON}; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self' wss://ember.test; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; report-uri /csp-report`;
 
-/** The policy the app's own page carries, whose scripts may compile WebAssembly, as a huddle's captions do. */
-const APP_POLICY = POLICY.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'");
-
 /** `text`'s SHA-256 in base64, as a policy names a script. */
 const sha256 = async (text: string) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))));
 /** The upgrade page's inline scripts, as the page is drawn, which its policy must name, in order. */
@@ -138,11 +135,9 @@ describe("Security headers and HTTPS", () => {
   });
 
   it("sets a Content-Security-Policy on every answer but a file's, opening sockets to this host alone and running Cloudflare Web Analytics' beacon", async () => {
-    for (const response of [await api("/api/bootstrap"), await api("/api/nope"), await api("/up")]) {
+    for (const response of [await api("/api/bootstrap"), await api("/api/nope"), await api("/up"), await page("/rooms/general")]) {
       expect(response.headers.get("Content-Security-Policy")).toBe(POLICY);
     }
-    // Only the app's page lets its scripts compile WebAssembly.
-    expect((await page("/rooms/general")).headers.get("Content-Security-Policy")).toBe(APP_POLICY);
     // Over plain HTTP, as `wrangler dev` serves it, sockets and previews' images are plain too.
     const local = await exports.default.fetch("http://localhost:8787/api/bootstrap");
     expect(local.headers.get("Content-Security-Policy")).toBe(POLICY.replace("https: data:", "https: http: data:").replace("wss://ember.test", "ws://localhost:8787"));
@@ -158,7 +153,7 @@ describe("Security headers and HTTPS", () => {
     const html = `<!doctype html><html><head><script>${script}</script></head><body><script type="module" crossorigin src="/assets/index-abc123.js"></script></body></html>`;
     let served = 0;
     const assets = { fetch: async () => (served++, new Response(html, { headers: { "Content-Type": "text/html", ETag: '"built-1"' } })) } as unknown as Fetcher;
-    const named = APP_POLICY.replace(`${WEB_ANALYTICS_BEACON};`, `${WEB_ANALYTICS_BEACON} 'sha256-${await sha256(script)}';`);
+    const named = POLICY.replace(`${WEB_ANALYTICS_BEACON};`, `${WEB_ANALYTICS_BEACON} 'sha256-${await sha256(script)}';`);
     for (const path of ["/", "/rooms/general", "/session/new"]) {
       expect((await apiWith({ ASSETS: assets }, path)).headers.get("Content-Security-Policy"), path).toBe(named);
     }
@@ -188,11 +183,11 @@ describe("Security headers and HTTPS", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     const first = await apiWith({ ASSETS: assets }, "/rooms/general");
     expect(first.status).toBe(200);
-    expect(first.headers.get("Content-Security-Policy")).toBe(APP_POLICY);
+    expect(first.headers.get("Content-Security-Policy")).toBe(POLICY);
     expect(logged).toHaveBeenCalledWith("Couldn't read the app's page for its scripts' hashes", expect.any(Error));
     logged.mockRestore();
     const second = await apiWith({ ASSETS: assets }, "/rooms/general");
-    expect(second.headers.get("Content-Security-Policy")).toBe(APP_POLICY.replace(`${WEB_ANALYTICS_BEACON};`, `${WEB_ANALYTICS_BEACON} 'sha256-${await sha256("theme()")}';`));
+    expect(second.headers.get("Content-Security-Policy")).toBe(POLICY.replace(`${WEB_ANALYTICS_BEACON};`, `${WEB_ANALYTICS_BEACON} 'sha256-${await sha256("theme()")}';`));
     expect(calls).toBe(4);
   });
 
