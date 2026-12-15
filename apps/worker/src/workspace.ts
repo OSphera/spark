@@ -6334,7 +6334,8 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * Stops asking the provider at `issuer` about the account with `subject` with the refresh token `asked`,
-   * and ends the sessions it signed in, unless a sign-in has kept another token since. Those it signed in while the provider was asked end too, since
+   * and ends the sessions it signed in, unless a sign-in has kept another token since. The keys of its
+   * person's agents wait until they sign in with it again. The sessions it signed in while the provider was asked end too, since
    * their sign-ins kept no token of their own, without which nothing would ask after them again. Should
    * ending them fail, the token is put back, to try again in a few minutes, as having failed since
    * `failingSince`.
@@ -6342,7 +6343,7 @@ export class Workspace extends DurableObject<Env> {
   private endUnvouched(issuer: string, subject: string, asked: string, failingSince: number | null): Promise<void> {
     // One at a time with sign-ins, so that none keeps its token between forgetting this one and ending them.
     return this.closingSockets(async () => {
-      if (!(await this.store.settleRefresh(issuer, subject, asked, null))) return;
+      if (!(await this.store.settleRefresh(issuer, subject, asked, { refusedSince: failingSince ?? Date.now() }))) return;
       try {
         await this.endLoggedOut(issuer, { subject, sid: null, startedBy: Date.now() });
       } catch (error) {

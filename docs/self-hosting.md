@@ -459,12 +459,17 @@ delivered late, or sent again, never ends a session signed in since. Either way,
 opened with the sign-in link on their own profile end with the one that showed it, but not one opened
 with a link an administrator made for them.
 
-When someone is removed at the provider, remove them in Spark too, in the list of people under
-Membership. The provider's refusal ends their sessions and no more, since it doesn't tell someone removed
-there from someone who signed out: they stay a member, and any personal agents they made keep their
-keys, which go on reading and posting in the agents' rooms. Removing them turns their agents off for
-good. Someone suspended for leaving the allowed groups needs nothing more: their agents' keys don't
-work until they're let back in.
+When the provider refuses someone's refresh token, or hasn't answered for it in a day, the keys of the
+personal agents they made wait too: they read, post and follow huddles again once their person signs in
+with the provider again. Someone who has a password in Spark has another way in, so their agents' keys
+go on working. A back-channel logout alone holds no key, as signing out at the provider sends one: the
+next hourly check asks, and holds them if the provider refuses. With a provider that gives no refresh
+token there's nothing to ask with, so nothing does. While someone is suspended for leaving the allowed
+groups, their agents' keys don't work either.
+
+The provider doesn't tell someone removed there from someone who signed out, so they stay a member here,
+listed and in their rooms. When someone is removed at the provider for good, remove them in Spark too, in
+the list of people under Membership, which turns their agents off for good.
 
 Someone new is given the email address the provider gives only when the provider says it verified
 it, since some providers let people set their own, and otherwise joins without one, which they can
@@ -686,8 +691,9 @@ Ember starts, to 10. Lowering it turns nobody's agents off; it stops them making
 - **Its person answers for it.** Removing or banning a person turns their agents off at once: whatever
   their keys began is turned away, they leave every room, and their keys never work again, even if the
   ban is lifted. Someone who deletes their own account turns theirs off the same way, and what the
-  agents wrote stays, as it does when their person is banned. While a person is suspended, their agents'
-  keys don't work either. An administrator sees everyone's agents, with whose each is and its rooms,
+  agents wrote stays, as it does when their person is banned. While a person is suspended, or the
+  single sign-on provider that signs them in refuses them, until they sign in with it again, their
+  agents' keys don't work either. An administrator sees everyone's agents, with whose each is and its rooms,
   under People's agents, and can turn any off. An agent turned off, or deleted, keeps its messages,
   still shown as its person's agent's; it can't be turned on again, but its person can make another.
 - **Mentions and replies.** Anyone in a room with an agent can mention it, as anyone. A person's agent has no

@@ -770,7 +770,10 @@ Objects, D1 or speed call for something else.
   Workspace migration 0079 adds what Memberful lacks. `identities.refresh_token` keeps the refresh
   token each sign-in gave, sealed, and `refresh_due_at`, which an index serves, keeps when the
   Workspace's alarm next asks the provider with it, without a queue. Settling one checks that the
-  token is still the one it asked with, so a sign-in meanwhile keeps its own. `sessions.identity_issuer`
+  token is still the one it asked with, so a sign-in meanwhile keeps its own. Once the provider refuses
+  it, or hasn't answered in a day, the token goes while `refresh_failing_since` stays, until the next
+  sign-in there, and meanwhile the keys of that person's agents aren't taken, unless they have a
+  password. `sessions.identity_issuer`
   and `identity_sid` say which provider and which of its sessions signed a session in, indexed
   together, so a back-channel logout ends just those, or, by subject, the sessions any of that
   account's sign-ins started, which a password's sessions never are. `identities.via` says which way

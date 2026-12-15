@@ -5,10 +5,13 @@ import {
   type Me,
   type NewWorkspace,
   type ProfileAnswer,
+  type RoomId,
   type Sidebar,
   type UserId,
   type UserStatus,
 } from "@ember/protocol";
+import type { BotAnswer } from "@ember/protocol/bots";
+import type { PersonalAgentAnswer } from "@ember/protocol/personal-agents";
 import {
   ISSUER_MISMATCH,
   ISSUER_UNREACHABLE,
@@ -842,6 +845,117 @@ describe("A sign-in link", () => {
     await setUpWithSso();
     await throughLink(await joinAsGrace());
     expect(await workspaceSql("SELECT DISTINCT identity_issuer, identity_sid FROM sessions")).toEqual([{ identity_issuer: null, identity_sid: null }]);
+  });
+});
+
+describe("The key of someone's own agent", () => {
+  const [TAKEN, REFUSED] = [{ rooms: 200, read: 200, post: 201, huddle: 200 }, { rooms: 401, read: 401, post: 401, huddle: 401 }];
+
+  /** What the bot whose key is `key` is answered in `room` as it lists its rooms, reads, posts and follows the huddle. */
+  async function answersTo(key: string, room: RoomId) {
+    const ask = async (path: string, init: RequestInit = {}) => (await api(path, { ...init, headers: { Authorization: `Bearer ${key}` } })).status;
+    return {
+      rooms: await ask("/bot/rooms"),
+      read: await ask(`/bot/rooms/${room}/messages`),
+      post: await ask(`/bot/rooms/${room}/messages`, { method: "POST", body: "Tea is ready" }),
+      huddle: await ask(`/bot/rooms/${room}/huddle`),
+    };
+  }
+
+  /** Makes `owner` an agent, in an open room they're in, answering what its key is answered there. */
+  async function agentOf(administrator: Session, owner: Session, currentPassword?: string) {
+    expect((await api("/api/account/personal_agents", { method: "PATCH", headers: as(administrator), body: JSON.stringify({ limit: 1 }) })).status).toBe(200);
+    const made = await api("/api/users/me/agents", { method: "POST", headers: as(owner), body: JSON.stringify({ name: "Teapot", currentPassword }) });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { agent, key } = (await made.json()) as Required<PersonalAgentAnswer>;
+    const { rooms } = (await (await api("/api/sidebar", { headers: as(owner) })).json()) as Sidebar;
+    const room = rooms.find(({ kind }) => kind === "open")!.id;
+    expect((await api(`/api/personal_agents/${agent.id}/rooms/${room}`, { method: "PUT", headers: as(owner) })).ok).toBe(true);
+    return { room, answers: () => answersTo(key, room) };
+  }
+
+  const check = async () => {
+    await workspaceSql("UPDATE identities SET refresh_due_at = ? WHERE refresh_token IS NOT NULL", Date.now() - 1);
+    expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
+  };
+
+  it("waits while the provider refuses its person, until they sign in with it again, though an administrator's bot's doesn't", async () => {
+    const administrator = await setUpWithSso();
+    const { room, answers } = await agentOf(administrator, await ssoSession(katherine));
+    const made = await api("/api/account/bots", { method: "POST", headers: as(administrator), body: JSON.stringify({ name: "Kettle", roomIds: [room] }) });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { bot } = (await made.json()) as BotAnswer;
+    expect(await answers()).toEqual(TAKEN);
+
+    provider.revoked.add(katherine.sub);
+    await check();
+    expect(await answers()).toEqual(REFUSED);
+    expect(await answersTo(bot.key, room)).toEqual(TAKEN);
+
+    provider.revoked.delete(katherine.sub);
+    await signedInAs(await signInWithSso(katherine));
+    expect(await answers()).toEqual(TAKEN);
+  });
+
+  it("goes on working once its person signs in again without a refresh token", async () => {
+    const { answers } = await agentOf(await setUpWithSso(), await ssoSession(katherine));
+    provider.revoked.add(katherine.sub);
+    await check();
+    expect(await answers()).toEqual(REFUSED);
+    provider.signInWithoutRefreshToken = true;
+    await signedInAs(await signInWithSso(katherine));
+    expect(await answers()).toEqual(TAKEN);
+  });
+
+  it("waits once the provider hasn't answered for its person in a day, but not before", async () => {
+    const { answers } = await agentOf(await setUpWithSso(), await ssoSession(katherine));
+    provider.down = true;
+    await check();
+    expect(await answers()).toEqual(TAKEN);
+    await workspaceSql("UPDATE identities SET refresh_failing_since = ?", Date.now() - SSO_GIVE_UP_MS - 1);
+    await check();
+    expect(await answers()).toEqual(REFUSED);
+  });
+
+  it("goes on working while its person signs out here, or at the provider, which still takes their refresh token", async () => {
+    const administrator = await setUpWithSso();
+    const session = await ssoSession(katherine);
+    const { answers } = await agentOf(administrator, session);
+    expect((await api("/api/session", { method: "DELETE", headers: as(session) })).ok).toBe(true);
+    expect(await signsIn(session)).toBe(false);
+    expect(await answers()).toEqual(TAKEN);
+
+    const again = await ssoSession(katherine);
+    const token = await signed(firstKey, { iss: ISSUER, aud: CLIENT_ID, iat: now() + 1, jti: random(), events: { [BACKCHANNEL_LOGOUT]: {} }, sub: katherine.sub }, { typ: "logout+jwt" });
+    await api(SSO_LOGOUT_PATH, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ logout_token: token }).toString() });
+    expect(await signsIn(again)).toBe(false);
+    await check();
+    expect(await answers()).toEqual(TAKEN);
+
+    // Removed there by the next check, as a logout is also sent of.
+    provider.revoked.add(katherine.sub);
+    await check();
+    expect(await answers()).toEqual(REFUSED);
+  });
+
+  it("goes on working while its person has a password, which the provider's refusal doesn't close", async () => {
+    const administrator = await setUpWithSso();
+    const { answers } = await agentOf(administrator, await ssoSession(katherine));
+    const given = await joinAsGrace();
+    // As someone an older Ember connected to the provider has both.
+    await workspaceSql("UPDATE users SET password_digest = (SELECT password_digest FROM users WHERE id = ?) WHERE id = (SELECT user_id FROM identities)", given.user.id);
+    provider.revoked.add(katherine.sub);
+    await check();
+    expect(await answers()).toEqual(TAKEN);
+  });
+
+  it("isn't held by what another provider last said, once it's replaced while it doesn't answer", async () => {
+    const { answers } = await agentOf(await setUpWithSso(), await ssoSession(katherine));
+    await ssoSession(dorothy);
+    await workspaceSql("UPDATE identities SET issuer = 'https://old.example.com', refresh_failing_since = 1 WHERE subject = ?", katherine.sub);
+    await check();
+    expect(await workspaceSql("SELECT refresh_token, refresh_failing_since FROM identities WHERE subject = ?", katherine.sub)).toEqual([{ refresh_token: null, refresh_failing_since: null }]);
+    expect(await answers()).toEqual(TAKEN);
   });
 });
 

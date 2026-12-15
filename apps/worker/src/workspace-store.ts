@@ -873,6 +873,9 @@ const INSERT_IDENTITY_SESSION = `INSERT INTO sessions (id, user_id, token_digest
 /** Keeps the refresh token ?3, sealed, that a single sign-on provider gave for the account at issuer ?1 with subject ?2, to ask it again with at ?4, as a sign-in that just had its word. */
 const KEEP_REFRESH_TOKEN = `UPDATE identities SET refresh_token = ?3, refresh_due_at = ?4, refresh_failing_since = NULL WHERE issuer = ?1 AND subject = ?2`;
 
+/** Records that the provider vouches again for the account at issuer ?1 with subject ?2, as a sign-in that came without a refresh token has it. */
+const VOUCHED_FOR = `UPDATE identities SET refresh_failing_since = NULL WHERE issuer = ?1 AND subject = ?2 AND refresh_token IS NULL`;
+
 /** What `email_links.kind` holds for an invitation, and for a link someone asked for with an address at the email domains. */
 const INVITATION = "'invitation'";
 const EMAIL_DOMAIN = "'email_domain'";
@@ -3058,17 +3061,26 @@ const ACTIVE_BOT = `SELECT ${DIRECTORY_COLUMNS}, users.bot_token, webhooks.url A
   WHERE users.id = ? AND users.status = ${ACTIVE} AND users.role = ${BOT} AND users.id <> '${ASSISTANT_ID}' AND ${NOT_AN_AGENT}`;
 
 /**
+ * Whether the single sign-on provider, the only way in `owners` has, no longer vouches for them: it
+ * refused their account's refresh token, or went a day without answering for it, so the token is gone
+ * while since when it failed stays, until they sign in with it again. Someone with a password has that.
+ */
+const REFUSED_ELSEWHERE = `coalesce(owners.password_digest, '') = '' AND EXISTS (SELECT 1 FROM identities
+      WHERE identities.user_id = owners.id AND identities.refresh_token IS NULL AND identities.refresh_failing_since IS NOT NULL)`;
+
+/**
  * Active bot ?2's token, with whether it's in room ?1, and its webhook's URL and when that was saved, if
  * it has one. A personal agent's is the digest of its token, with when it was last used, and it's found
  * only while the person whose it is is active too, so that one suspended for their membership's lapsing
- * answers for nothing meanwhile.
+ * answers for nothing meanwhile, and isn't refused by the single sign-on provider (`REFUSED_ELSEWHERE`).
  */
 const ACTIVE_BOT_KEY = `SELECT users.id, users.name, users.bot_token, users.owner_id, users.bot_key_digest, users.bot_key_used_at,
     webhooks.url AS webhook_url, webhooks.updated_at AS webhook_saved_at,
     EXISTS (SELECT 1 FROM memberships WHERE memberships.room_id = ?1 AND memberships.user_id = users.id) AS member
   FROM users LEFT JOIN webhooks ON webhooks.user_id = users.id
   WHERE users.id = ?2 AND users.status = ${ACTIVE} AND users.role = ${BOT}
-    AND (users.owner_id IS NULL OR EXISTS (SELECT 1 FROM users AS owners WHERE owners.id = users.owner_id AND owners.status = ${ACTIVE}))`;
+    AND (users.owner_id IS NULL OR EXISTS (SELECT 1 FROM users AS owners WHERE owners.id = users.owner_id AND owners.status = ${ACTIVE}
+      AND NOT (${REFUSED_ELSEWHERE})))`;
 
 /** The rooms a bot is in but its DMs, by name, with whether each is open. */
 const BOT_ROOMS = `SELECT rooms.id, rooms.name, rooms.kind FROM memberships JOIN rooms ON rooms.id = memberships.room_id
@@ -4136,9 +4148,9 @@ export class WorkspaceStore {
     return row ? storedSession(row) : null;
   }
 
-  /** The statement that keeps the refresh token `kept` has for `account`, if it has one, to ask the provider with when it's due. */
+  /** The statement that keeps the refresh token `kept` has for `account`, to ask the provider with when it's due, or without one, that the provider vouches for it. */
   private keepingRefresh(account: LinkedAccount, kept: SignInKept): Statement[] {
-    return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [];
+    return kept.refresh ? [statement(KEEP_REFRESH_TOKEN, account.issuer, account.subject, kept.refresh.sealedToken, kept.refresh.dueAt)] : [statement(VOUCHED_FOR, account.issuer, account.subject)];
   }
 
   /** The people with sessions a back-channel logout from `issuer` ends (`endLoggedOutSessions`), as it names them. */
@@ -4177,7 +4189,7 @@ export class WorkspaceStore {
    */
   async dueRefreshes(issuer: string, now: number, limit: number): Promise<DueRefresh[]> {
     const [, due] = await this.db.batch([
-      statement(`UPDATE identities SET refresh_token = NULL, refresh_due_at = NULL WHERE refresh_due_at IS NOT NULL AND issuer <> ?`, issuer),
+      statement(`UPDATE identities SET refresh_token = NULL, refresh_due_at = NULL, refresh_failing_since = NULL WHERE refresh_due_at IS NOT NULL AND issuer <> ?`, issuer),
       statement(
         `SELECT subject, refresh_token, refresh_failing_since FROM identities WHERE refresh_due_at <= ? AND issuer = ? AND refresh_token IS NOT NULL ORDER BY refresh_due_at LIMIT ?`,
         now,
@@ -4219,18 +4231,21 @@ export class WorkspaceStore {
   /**
    * Keeps what asking the provider with the refresh token `asked` came to, for the account at `issuer`
    * with `subject`: the token it gave in its place, sealed, or `asked` again, to ask with at `dueAt`, with
-   * since when it hasn't answered, `failingSince`, if it hasn't, or neither, once it no longer takes it.
-   * Unless a sign-in has kept another since, which stays. Whether it kept it.
+   * since when it hasn't answered, `failingSince`, if it hasn't, or neither, once there's no asking with it:
+   * with since when the provider has refused the account, `refusedSince`, if it has, which holds its
+   * person's agents' keys (`REFUSED_ELSEWHERE`). Unless a sign-in has kept another since, which stays.
+   * Whether it kept it.
    */
-  async settleRefresh(issuer: string, subject: string, asked: string, next: { sealedToken: string; dueAt: number; failingSince?: number } | null): Promise<boolean> {
+  async settleRefresh(issuer: string, subject: string, asked: string, next: { sealedToken: string; dueAt: number; failingSince?: number } | { refusedSince: number } | null): Promise<boolean> {
+    const kept = next && "sealedToken" in next ? next : null;
     const settled = await this.db.all(
       `UPDATE identities SET refresh_token = ?4, refresh_due_at = ?5, refresh_failing_since = ?6 WHERE issuer = ?1 AND subject = ?2 AND refresh_token = ?3 RETURNING subject`,
       issuer,
       subject,
       asked,
-      next?.sealedToken ?? null,
-      next?.dueAt ?? null,
-      next?.failingSince ?? null,
+      kept?.sealedToken ?? null,
+      kept?.dueAt ?? null,
+      next && "refusedSince" in next ? next.refusedSince : (kept?.failingSince ?? null),
     );
     return settled.length > 0;
   }
