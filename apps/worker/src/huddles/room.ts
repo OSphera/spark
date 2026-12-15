@@ -127,7 +127,7 @@ export const CAPTIONS_IN_TEN_SECONDS = 60;
 /** How many captions the room holds in memory for a bot that asks what's being said: the latest, each phrase once, as it last read. */
 export const CAPTIONS_HELD = 200;
 
-/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the last of it, or the whole phrase with a better text to come, and when it came. */
+/** A caption the room holds: its number, which counts up with every caption and every change to one, whose it is, which of their phrases, its text as it last read, whether that's the last of it, or the whole phrase with a better text to come, its first text, where the better one differs, and when it came. */
 export interface HeldCaption {
   seq: number;
   userId: UserId;
@@ -135,6 +135,7 @@ export interface HeldCaption {
   text: string;
   final: boolean;
   whole?: true;
+  firstReading?: string;
   at: string;
 }
 
@@ -802,7 +803,8 @@ export class Huddle {
     if (!captioning) return;
     this.captioning.set(ws, captioning);
     this.broadcast({ type: "huddle.captioned", userId: user.id, line, text, ...(final && { final }), ...(whole && { whole }) }, ws);
-    this.hold({ userId: user.id, line, text, final: final === true, ...(whole && !final && { whole }) });
+    const first = final && this.held.find((caption) => caption.userId === user.id && caption.line === line && caption.whole)?.text;
+    this.hold({ userId: user.id, line, text, final: final === true, ...(whole && !final && { whole }), ...(first && first !== text && { firstReading: first }) });
     if (!final && !whole) this.transcript.speaking(user.id);
     else if (messageId !== undefined) this.transcript.said(user, roomId, messageId, line, text.trim(), !final);
   }

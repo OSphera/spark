@@ -586,7 +586,8 @@ async function listThread(request: Request, env: Env, roomId: RoomId, access: Bo
  * started, the id of its message, whose thread keeps what was said (`?thread=`), and who's in it, each
  * with whether they're muted and whether their own tab captions them. `captions` are what those tabs
  * caption, the oldest first: each a phrase of someone's, by its `line`, as it reads now, which changes
- * while the phrase is said, until it's `final`. Each has a `seq`, which counts up with every caption
+ * while the phrase is said, until it's `final`, when it has a `first_reading` too if it was read twice,
+ * and differently. Each has a `seq`, which counts up with every caption
  * and every change to one, so a bot that asks again with `?after=<the last seq it read>` is answered
  * only what has come or changed since. The room holds the latest 200, in memory, while the huddle
  * goes on, so the answer is never kept: the thread is the record.
@@ -603,7 +604,7 @@ async function readHuddle(request: Request, env: Env, roomId: RoomId, key: strin
     message_id: heard.messageId ?? null,
     people: heard.people.map(({ user, muted, captioned }) => ({ id: user.id, name: user.name, muted, captioned })),
   };
-  const captions = heard.captions.map(({ seq, userId, line, text, final, at }) => ({ seq, user_id: userId, line, text, final, at }));
+  const captions = heard.captions.map(({ seq, userId, line, text, final, firstReading, at }) => ({ seq, user_id: userId, line, text, final, ...(firstReading !== undefined && { first_reading: firstReading }), at }));
   return Response.json({ huddle, captions }, { headers });
 }
 
@@ -644,6 +645,7 @@ async function messagesJson(env: Env, origin: string, messages: Message[]) {
     // Nobody is ever deleted, so everyone who wrote a message is there.
     creator: writers.get(message.creator.id)!,
     ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
+    ...(message.firstReading !== undefined && { first_reading: message.firstReading }),
     room: { id: message.roomId },
     url: permalink(origin, message),
   }));

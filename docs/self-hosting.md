@@ -514,7 +514,8 @@ name and its `members`) say the rest. Each line after it is a message, oldest fi
 [person's agent](#peoples-agents), `owner`, the `id` and `name` now of the person whose it is), `text` (plain
 text) and `html` (the markup the room keeps), `in_reply_to` (the id of the message a reply is under,
 for a reply in a thread, whether or not it was also sent to the room), `sent_via` (the name of the AI
-app that sent it as its author, if one did), `boosts` (each with its `id`,
+app that sent it as its author, if one did, or `captions` for what its author said in a huddle),
+`first_reading` (for that, its words as they first read, where `text` is a second reading that differs), `boosts` (each with its `id`,
 `content`, `by` and `created_at`) and `attachment` (`name`, `content_type`, `byte_size` and `url`, for
 a file message). Deleted messages aren't in it, nor is a message kept only for its thread's replies.
 A file's `url` opens the file for whoever has it, as a file's links in the room do.
@@ -689,7 +690,10 @@ is reading again is waited for, eight seconds at most. Only whole phrases are
 written, as they last read, never the words that changed while a phrase was said. So turning captions on means what
 you say is kept, in the room, for everyone in it to read, during the huddle and after, as the
 button says when you point at it. A turn is yours as any message is: you can edit it or delete it,
-search finds it, and a download of the room has it. It notifies nobody. Whoever isn't captioned
+search finds it, and a download of the room has it. Where the larger model made something else of
+it, the first reading is kept beside it, which nobody sees in the app: it's for the agents in the
+room, who can work out more from the two, and a download has it. It goes when you edit the turn or
+delete it. It notifies nobody. Whoever isn't captioned
 isn't in the transcript, so someone who is can ask the rest: Ask everyone to turn on captions shows
 under the people once your own are on while someone else's aren't, and each of the others is then
 offered Caption what I say, to take up or not. A browser remembers that you had captions on, and

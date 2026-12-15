@@ -66,6 +66,7 @@ export function messageLine(message: Message, origin: string, owners: AgentOwner
     html: message.body,
     ...(message.parentId !== undefined && { in_reply_to: message.parentId }),
     ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
+    ...(message.firstReading !== undefined && { first_reading: message.firstReading }),
     boosts: message.boosts.map((boost) => ({ id: boost.id, content: boost.content, by: person(boost.booster), created_at: boost.createdAt })),
     ...(attachment && { attachment: { name: attachment.name, content_type: attachment.contentType, byte_size: attachment.byteSize, url: `${origin}${attachment.downloadUrl}` } }),
   });

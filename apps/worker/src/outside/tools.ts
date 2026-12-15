@@ -66,11 +66,13 @@ interface ShownMessage {
   deleted?: true;
   /** For a message an AI app sent as `from`, the app's name, as it registered: its words, not theirs. */
   sent_via?: string;
+  /** For what `from` said in a huddle, the words as their computer first read them, where `text` is a second reading that differs. */
+  first_reading?: string;
 }
 
 const cut = (text: string) => (text.length > MAX_SHOWN_LENGTH ? `${text.slice(0, MAX_SHOWN_LENGTH - 1).trimEnd()}…` : text);
 
-function shownMessage({ id, createdAt, creator, body, plainText, cards, attachment, editedAt, parentId, thread, deleted, sentVia }: Message): ShownMessage {
+function shownMessage({ id, createdAt, creator, body, plainText, cards, attachment, editedAt, parentId, thread, deleted, sentVia, firstReading }: Message): ShownMessage {
   // A file message's plain text is only its file's name, which `file` says.
   const onlyFile = attachment !== undefined && body === "" && !cards;
   return {
@@ -84,6 +86,7 @@ function shownMessage({ id, createdAt, creator, body, plainText, cards, attachme
     ...(thread && { replies: thread.count }),
     ...(deleted && { deleted: true as const }),
     ...(sentVia !== undefined && { sent_via: sentVia }),
+    ...(firstReading !== undefined && { first_reading: cut(firstReading) }),
   };
 }
 

@@ -848,6 +848,10 @@ Objects, D1 or speed call for something else.
   sent as its person keeps the name the app registered as in `messages.sent_via` (room migration
   0063), a copy rather than a reference to `outside_connections`, so the mark stays once the app is
   disconnected. Other messages have null there, and a page of messages reads no other table for it.
+- **What's said in a huddle keeps its first reading.** Campfire has no huddles. Where a person's computer
+  read what they said twice, and differently, their reply in the huddle's thread has the second reading,
+  and `messages.first_reading` the first (room migration pk-0006), for the room's agents. Other messages
+  have null there, and so has a reply once its text is replaced.
 - **A person's agent is a bot with an owner, and keeps only its key's digest.** Campfire has no
   personal agents. A person's agent is a bot in `users` whose `owner_id` names its person (workspace
   migration 0064), under a partial index that holds only agents, which counts a person's agents as one

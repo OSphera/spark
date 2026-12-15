@@ -83,6 +83,21 @@ describe("A huddle's transcript", () => {
     expect(written).toEqual(["ada: Won", "ada: Back.", "grace: Oh."]);
   });
 
+  it("has the turn as it first read beside it, where that's otherwise, the phrases read once among them", () => {
+    const turns: Array<[string, string | undefined]> = [];
+    transcript = new Transcript(({ text, firstReading }) => void turns.push([text, firstReading]));
+    say(ada, 0, "on the server side,", true);
+    say(ada, 1, "so I'll");
+    say(ada, 0, "on the suicide,");
+    transcript.end(ada.id);
+    say(ada, 2, "The same.", true);
+    say(ada, 2, "The same.");
+    transcript.end(ada.id);
+    say(ada, 3, "Unread again.", true);
+    transcript.end(ada.id);
+    expect(turns).toEqual([["on the suicide, so I'll", "on the server side, so I'll"], ["The same.", undefined], ["Unread again.", undefined]]);
+  });
+
   it("writes nothing of a phrase whose better text has no words, and a long turn once its last phrase is better", () => {
     say(ada, 0, "Hm", true);
     say(ada, 0, "");

@@ -9,7 +9,8 @@ import type { RoomId, User, UserId } from "@ember/protocol";
 //
 // A tab can read a whole phrase again with a better model, and say it's whole before it has. The turn
 // then has the phrase's place, and its first text, and waits for the better one `BETTER_WAIT_MS` at
-// most before it's written. Turns are written in the order they began, so one that waits holds up
+// most before it's written. It keeps the first text beside the better one, where they differ, for the
+// agents in the room, who tell what was said better from the two than from either. Turns are written in the order they began, so one that waits holds up
 // those after it, and the thread has what was said in the order it was.
 
 /** How long after someone was last heard, in a whole phrase or in one they're still saying, their turn is over. */
@@ -19,28 +20,31 @@ export const TURN_LENGTH = 600;
 /** How long a whole phrase's better text has to come before the turn is written with its first: longer than the tab itself waits for it (`REREAD_WAIT_MS` in the web app's huddle-caption-rereads.ts). */
 export const BETTER_WAIT_MS = 8_000;
 
-/** What someone said in a huddle, for its thread: who, in which room, the huddle's message, whose thread it is, and the words. */
+/** What someone said in a huddle, for its thread: who, in which room, the huddle's message, whose thread it is, the words, and the words as they first read, where that's otherwise. */
 export interface Turn {
   user: User;
   roomId: RoomId;
   messageId: string;
   text: string;
+  firstReading?: string;
 }
 
-/** A phrase in a turn: its number, its text so far, and while a better one is to come, what stops waiting for it. */
+/** A phrase in a turn: its number, its text so far, its first text, and while a better one is to come, what stops waiting for it. */
 interface Phrase {
   line: number;
   text: string;
+  first: string;
   waiting: ReturnType<typeof setTimeout> | null;
 }
 
 /** A turn that isn't written yet, and while its person may go on with it, what ends it once they've paused. */
-interface Unwritten extends Omit<Turn, "text"> {
+interface Unwritten extends Omit<Turn, "text" | "firstReading"> {
   phrases: Phrase[];
   pause: ReturnType<typeof setTimeout> | null;
 }
 
 const textOf = ({ phrases }: Unwritten) => phrases.flatMap(({ text }) => text || []).join(" ");
+const firstOf = ({ phrases }: Unwritten) => phrases.map(({ first }) => first).join(" ");
 
 export class Transcript {
   /** The turns not written yet, in the order they began. Only the last of them can still be going on. */
@@ -70,7 +74,7 @@ export class Transcript {
       turn = { user, roomId, messageId, phrases: [], pause: null };
       this.turns.push(turn);
     }
-    const phrase: Phrase = { line, text, waiting: null };
+    const phrase: Phrase = { line, text, first: text, waiting: null };
     if (better) phrase.waiting = setTimeout(() => this.giveUp(user.id, phrase), BETTER_WAIT_MS);
     turn.phrases.push(phrase);
     const going = turn;
@@ -150,8 +154,8 @@ export class Transcript {
     for (let turn = this.turns[0]; turn && turn.pause === null && turn.phrases.every(({ waiting }) => waiting === null); turn = this.turns[0]) {
       this.turns.shift();
       const { user, roomId, messageId } = turn;
-      const text = textOf(turn);
-      if (text !== "") this.write({ user, roomId, messageId, text });
+      const [text, first] = [textOf(turn), firstOf(turn)];
+      if (text !== "") this.write({ user, roomId, messageId, text, ...(first !== text && { firstReading: first }) });
     }
   }
 }
