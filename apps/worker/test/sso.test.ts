@@ -1351,7 +1351,7 @@ describe("Someone signed in on more than one device", () => {
    * again at once, which only its own waits for the run before to finish, so that none asks twice at once.
    */
   const check = async (where = "TRUE") => {
-    await workspaceSql(`UPDATE identity_grants SET refresh_due_at = ? WHERE ${where}`, Date.now() - 1);
+    await workspaceSql(`UPDATE identity_grants SET refresh_due_at = ? WHERE refresh_due_at IS NOT NULL AND ${where}`, Date.now() - 1);
     await runInDurableObject(workspaceStub(), (_: Workspace, state) => state.storage.setAlarm(Date.now()));
     await vi.waitFor(async () => {
       const due = await workspaceSql("SELECT id FROM identity_grants WHERE refresh_due_at <= ?", Date.now());
@@ -1360,6 +1360,10 @@ describe("Someone signed in on more than one device", () => {
     // What the run goes on to do once it has settled them, which its next waits for.
     await runInDurableObject(workspaceStub(), (workspace: Workspace) => (workspace as unknown as { oneAtATime(change: () => Promise<void>): Promise<void> }).oneAtATime(async () => undefined));
   };
+
+  const signOut = (session: Session) => api("/api/session", { method: "DELETE", headers: as(session) });
+  /** The provider's sessions the Workspace asks about, leaving out those whose tokens wait for the others'. */
+  const askedAbout = async () => ((await workspaceSql("SELECT sid FROM identity_grants WHERE refresh_due_at IS NOT NULL ORDER BY rowid")) as Array<{ sid: string | null }>).map(({ sid }) => sid);
 
   const sendLogout = async (claims: Record<string, unknown>) => {
     const token = await signed(firstKey, { iss: ISSUER, aud: CLIENT_ID, iat: now() + 1, jti: random(), events: { [BACKCHANNEL_LOGOUT]: {} }, ...claims }, { typ: "logout+jwt" });
@@ -1393,7 +1397,7 @@ describe("Someone signed in on more than one device", () => {
       await check();
       await check();
       expect(await signedIn(devices[out]!, devices[staying]!, administrator)).toEqual([false, true, true]);
-      expect(await grants()).toEqual([{ sid: sids[staying], refresh_failing_since: null }]);
+      expect(await askedAbout()).toEqual([sids[staying]]);
       expect(await refusedSince()).toBeNull();
 
       await endThere(sids[staying]!);
@@ -1410,7 +1414,7 @@ describe("Someone signed in on more than one device", () => {
       await check();
       await check();
       expect(await signedIn(...devices)).toEqual([false, true, false]);
-      expect(await grants()).toEqual([{ sid: "phone", refresh_failing_since: null }]);
+      expect(await askedAbout()).toEqual(["phone"]);
     });
 
     it("is signed out on just the one whose session the provider ends, and nobody else is", async () => {
@@ -1519,20 +1523,115 @@ describe("Someone signed in on more than one device", () => {
     expect(await refusedSince()).toBeNull();
   });
 
-  it("is asked about by the sign-ins they still use, and once they've signed out of them all, by the last", async () => {
+  it("is asked about only by the sign-ins they still use, and once they've signed out of them all, by one", async () => {
     await setUpWithSso();
     const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
-    const signOut = (session: Session) => api("/api/session", { method: "DELETE", headers: as(session) });
     await signOut(phone);
     await check();
-    expect((await grants()).map(({ sid }) => sid)).toEqual(["laptop"]);
+    expect(await askedAbout()).toEqual(["laptop"]);
     const tablet = await onDevice("tablet");
     await signOut(laptop);
     await signOut(tablet);
     await check();
     await check();
-    expect((await grants()).map(({ sid }) => sid)).toEqual(["tablet"]);
+    expect(await askedAbout()).toEqual(["tablet"]);
     expect(await refusedSince()).toBeNull();
+  });
+
+  it.each([
+    ["phone", "laptop", "while still signed in here on the phone", false],
+    ["laptop", "phone", "having signed out here on both", true],
+  ])("is still vouched for once they sign out there on the %s, by the sign-in on the %s that they left only here, %s", async (out, left, _, everywhere) => {
+    await setUpWithSso();
+    const [phone, laptop] = [await onDevice("phone"), await onDevice("laptop")];
+    await signOut(laptop);
+    if (everywhere) await signOut(phone);
+    await check();
+    // What's asked about is the one that's about to go.
+    expect(await askedAbout()).toEqual([out]);
+    provider.ended.add(out);
+    await check();
+    await check();
+    expect(await signedIn(phone, laptop)).toEqual([false, false]);
+    expect(await askedAbout()).toEqual([left]);
+    expect(await refusedSince()).toBeNull();
+    // It's the last then, and its refusal is their account's.
+    provider.ended.add(left);
+    await check();
+    expect(await grants()).toEqual([]);
+    expect(await refusedSince()).toEqual(expect.any(Number));
+  });
+
+  it("leaves the tokens of only the latest five sign-ins they signed out of here, however many there were", async () => {
+    await setUpWithSso();
+    const staying = await onDevice("desk");
+    for (const day of [1, 2, 3, 4, 5]) await signOut(await onDevice(`day ${day}`));
+    provider.sid = "dorothys";
+    await signOut(await ssoSession(dorothy));
+    await check();
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["desk", "day 1", "day 2", "day 3", "day 4", "day 5", "dorothys"]);
+    await signOut(await onDevice("day 6"));
+    await check();
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["desk", "day 2", "day 3", "day 4", "day 5", "dorothys", "day 6"]);
+    expect(await askedAbout()).toEqual(["desk", "dorothys"]);
+    // Each is asked about in turn once the one they still used is refused, and the last of them vouches.
+    for (const sid of ["desk", "day 6", "day 5", "day 4", "day 3"]) provider.ended.add(sid);
+    for (let run = 0; run < 6; run++) await check();
+    expect(await signsIn(staying)).toBe(false);
+    expect(await askedAbout()).toEqual(["day 2", "dorothys"]);
+    expect(await refusedSince()).toBeNull();
+  });
+
+  it("isn't given another day by the sign-ins they left once the provider has gone one without answering", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    await signOut(laptop);
+    await check();
+    expect(await askedAbout()).toEqual(["phone"]);
+    provider.down = true;
+    await workspaceSql("UPDATE identity_grants SET refresh_failing_since = ? WHERE sid = 'phone'", Date.now() - SSO_GIVE_UP_MS - 1);
+    await check();
+    await check();
+    expect(await signsIn(phone)).toBe(false);
+    expect(await grants()).toEqual([]);
+    expect(await refusedSince()).toBeLessThan(Date.now() - SSO_GIVE_UP_MS);
+  });
+
+  it("is asked about again where they signed out here, once they sign in from there again without a new token", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    await signOut(laptop);
+    await check();
+    expect(await askedAbout()).toEqual(["phone"]);
+    provider.signInWithoutRefreshToken = true;
+    const again = await onDevice("laptop");
+    expect(await askedAbout()).toEqual(["laptop", "phone"]);
+    provider.ended.add("laptop");
+    await check();
+    expect(await signedIn(again, phone)).toEqual([false, true]);
+  });
+
+  it("who is removed with the logout lost is out on every device at each one's next check, and their agent with the last", async () => {
+    const administrator = await setUpWithSso();
+    const devices = [await onDevice("laptop"), await onDevice("phone")];
+    expect((await api("/api/account/personal_agents", { method: "PATCH", headers: as(administrator), body: JSON.stringify({ limit: 1 }) })).status).toBe(200);
+    const made = await api("/api/users/me/agents", { method: "POST", headers: as(devices[0]), body: JSON.stringify({ name: "Teapot" }) });
+    const { key } = (await made.json()) as Required<PersonalAgentAnswer>;
+    const agent = async () => (await api("/bot/rooms", { headers: { Authorization: `Bearer ${key}` } })).status;
+    expect(await agent()).toBe(200);
+
+    // Each is due within the hour, by the Workspace's own clock, and its alarm is set for the first.
+    const dues = (await workspaceSql("SELECT refresh_due_at FROM identity_grants ORDER BY refresh_due_at")) as Array<{ refresh_due_at: number }>;
+    expect(dues).toHaveLength(2);
+    expect(dues[1]!.refresh_due_at).toBeLessThanOrEqual(Date.now() + 60 * 60 * 1000);
+    expect(await runInDurableObject(workspaceStub(), (_: Workspace, state) => state.storage.getAlarm())).toBeLessThanOrEqual(dues[0]!.refresh_due_at);
+
+    provider.revoked.add(katherine.sub);
+    await check("sid = 'laptop'");
+    expect([...(await signedIn(...devices)), await agent()]).toEqual([false, true, 200]);
+    await check("sid = 'phone'");
+    expect([...(await signedIn(...devices)), await agent()]).toEqual([false, false, 401]);
+    expect(await signsIn(administrator)).toBe(true);
   });
 
   it("stays signed in everywhere when ending a sign-in's sessions fails, and it's asked about again in a few minutes", async () => {
@@ -1551,18 +1650,51 @@ describe("Someone signed in on more than one device", () => {
     expect(dueAt).toBeGreaterThan(Date.now() + 4 * 60 * 1000);
   });
 
+  /** Keeps Katherine's tokens as the Worker from before did: the last sign-in's, from the provider's session `sid`, with the account, and none with a session. */
+  async function asBefore(sid: string): Promise<void> {
+    await workspaceSql("UPDATE identities SET (refresh_token, refresh_due_at) = (SELECT refresh_token, refresh_due_at FROM identity_grants WHERE sid = ?)", sid);
+    await workspaceSql("DELETE FROM identity_grants");
+    await workspaceSql("UPDATE sessions SET identity_grant = NULL");
+  }
+
+  it.each([
+    ["before it's moved", false],
+    ["once it's moved", true],
+  ])("stays signed in on the rest when signing in again replaces the one token kept from before, %s", async (_, moved) => {
+    await setUpWithSso();
+    const before = [await onDevice("laptop"), await onDevice("phone")];
+    await asBefore("phone");
+    provider.replacing = true;
+    if (moved) await runInDurableObject(workspaceStub(), (workspace: Workspace) => workspace.alarm());
+    const again = await onDevice("phone");
+    await check();
+    await check();
+    expect(await signedIn(...before, again)).toEqual([true, true, true]);
+    expect(await refusedSince()).toBeNull();
+  });
+
+  it("leaves no token of an account that a Worker from before deleted, which knows nothing of them", async () => {
+    await setUpWithSso();
+    const [laptop, phone] = [await onDevice("laptop"), await onDevice("phone")];
+    await signOut(laptop);
+    await check();
+    await workspaceSql("DELETE FROM sessions WHERE user_id = ?", phone.user.id);
+    await workspaceSql("DELETE FROM identities WHERE user_id = ?", phone.user.id);
+    const asked = tokenRequests().length;
+    await check();
+    expect(await grants()).toEqual([]);
+    expect(tokenRequests()).toHaveLength(asked);
+  });
+
   it("has the one token kept from before each sign-in kept its own answer for every session from then, and for none since", async () => {
     await setUpWithSso();
     const before = [await onDevice("laptop"), await onDevice("phone")];
-    // As the Worker from before kept them: the last sign-in's token, with the account, and none with a session.
-    await workspaceSql("UPDATE identities SET (refresh_token, refresh_due_at) = (SELECT refresh_token, refresh_due_at FROM identity_grants WHERE sid = 'phone')");
-    await workspaceSql("DELETE FROM identity_grants");
-    await workspaceSql("UPDATE sessions SET identity_grant = NULL");
+    await asBefore("phone");
     const since = await onDevice("tablet");
     await workspaceSql("UPDATE identities SET refresh_due_at = ?", Date.now() - 1);
     expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
     expect(await signedIn(...before, since)).toEqual([true, true, true]);
-    expect((await grants()).map(({ sid }) => sid).sort()).toEqual([null, "tablet"].sort());
+    expect((await grants()).map(({ sid }) => sid)).toEqual(["phone", "tablet"]);
     expect(await workspaceSql("SELECT refresh_token, refresh_due_at, refresh_failing_since FROM identities")).toEqual([{ refresh_token: null, refresh_due_at: null, refresh_failing_since: null }]);
 
     provider.ended.add("phone");

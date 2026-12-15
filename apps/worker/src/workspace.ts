@@ -6268,7 +6268,7 @@ export class Workspace extends DurableObject<Env> {
       const { grant, subject, sealedToken } = refresh;
       const token = await unseal(this.env.SESSION_SECRET, "sso-refresh-token", sealedToken);
       if (token === null) {
-        await this.store.forgetGrant(grant, sealedToken);
+        await this.store.forgetGrant(provider.issuer, refresh, Date.now());
         continue;
       }
       const readAt = Date.now();
@@ -6337,9 +6337,10 @@ export class Workspace extends DurableObject<Env> {
   /**
    * Stops asking the provider at `issuer` about the sign-in `refresh`, and ends the sessions that came with
    * it, unless another has kept its own token in its place since. The account's other sign-ins go on, as
-   * those on someone's other devices do, each with a token of its own, but once this was the last, every
-   * session the account signed in ends, and the keys of its person's agents wait until they sign in with it
-   * again (`endRefusedGrant`). Should ending them fail, it's asked about again in a few minutes.
+   * those on someone's other devices do, each with a token of its own, and those they've signed out of here
+   * are asked about once no other is. Once this was the last of all, every session the account signed in
+   * ends, and the keys of its person's agents wait until they sign in with it again (`endRefusedGrant`).
+   * Should ending them fail, it's asked about again in a few minutes.
    */
   private endUnvouched(issuer: string, refresh: DueRefresh): Promise<void> {
     // One at a time with sign-ins, so that none keeps its token while this one's sessions end.
@@ -6348,7 +6349,7 @@ export class Workspace extends DurableObject<Env> {
       try {
         const linked = await this.store.linkedPerson(issuer, refresh.subject);
         // Nobody's, as once their account here is deleted.
-        if (!linked) return await this.store.forgetGrant(refresh.grant, refresh.sealedToken);
+        if (!linked) return await this.store.forgetGrant(issuer, refresh, Date.now());
         await this.endSessionsOf([linked.userId], (dueAt) => this.store.endRefusedGrant(issuer, refresh, refusedSince, CloseCode.Reconnect, dueAt));
       } catch (error) {
         await this.store.settleGrant(refresh.grant, refresh.sealedToken, { sealedToken: refresh.sealedToken, dueAt: Date.now() + SSO_RETRY_MS, failingSince: refresh.failingSince ?? undefined });

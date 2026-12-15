@@ -183,6 +183,18 @@ git push -u origin update-spark/v1.2.3      # then merge it into main
 A clone of Ember's own repository shares its history, so `git pull` brings it up to date too, or the
 script, which merges from where yours and Ember's part.
 
+With [single sign-on](#single-sign-on), Spark kept one refresh token for each account before it kept
+one for each sign-in. Someone signed in before that update has that one for all the devices they were
+signed in on then, which end together when the provider refuses it. Signing in again on the device
+they signed in on last takes its place and leaves the others be, but if they had signed out of Spark
+there, and the provider gives up the old token as they sign in again, the others end at the next
+check, once, and they sign in on each again.
+
+After going back to a version from before that update, Spark doesn't check someone with the provider
+again, nor whether their agents should stop, until they next sign in. If you remove someone at the
+provider in that time, remove them in Spark too, under Membership, which ends their sessions and
+turns their agents off.
+
 ### Betas
 
 Before a release with big changes, Ember may publish betas of it, such as `v0.5.0-beta.1`, on its
@@ -455,14 +467,17 @@ With a provider that rotates refresh tokens and takes each only once, an answer 
 ends that sign-in's sessions here at the next check; signing in again starts them anew. A provider
 that gives no refresh token leaves nothing to ask with, so after sign-in only a back-channel logout
 or the next sign-in checks the account again. A sign-in it gives none, though it gave the account's
-others one, ends with the last of those. Someone signed in before Spark kept a token for each sign-in
-has one for all the devices they were signed in on then, which end together, until they next sign in
-on each. A back-channel logout ends the sessions that the provider's session signed in here at once,
-or every session an account signed in, when it names the account, of those signed in by the time the
-logout was issued, as the provider's clock has it, so that one delivered late, or sent again, never
-ends a session signed in since. Either way, the sessions someone opened with the sign-in link on
-their own profile end with the one that showed it, but not one opened with a link an administrator
-made for them.
+others one, ends with the last of those. A back-channel logout ends the sessions that the provider's
+session signed in here at once, or every session an account signed in, when it names the account, of
+those signed in by the time the logout was issued, as the provider's clock has it, so that one
+delivered late, or sent again, never ends a session signed in since. Either way, the sessions someone
+opened with the sign-in link on their own profile end with the one that showed it, but not one opened
+with a link an administrator made for them.
+
+When someone is removed at the provider, a back-channel logout that names them ends every session at
+once. If it's lost, the hourly check ends each device's by itself, so they're out of all of them
+within about an hour, and their agents stop with the last. Only while the provider doesn't answer at
+all does that take a day.
 
 When the provider has refused every refresh token someone's sign-ins kept, or hasn't answered for
 them in a day, the keys of the personal agents they made wait too: they read, post and follow huddles
@@ -472,10 +487,14 @@ sign-in link: changing the provider alone gives nobody it had refused their agen
 has a password in Spark has another way in, so their agents' keys go on working. A back-channel
 logout alone holds no key, as signing out at the provider sends one: the next hourly check asks, and
 holds them if the provider refuses. Nor does signing out at the provider on one device while they're
-signed in on another. The last sign-in someone has is asked about even once they've signed out of
-Spark everywhere, so that their agents stop when the provider removes them. With a provider that
-gives no refresh token there's nothing to ask with, so nothing does. While someone is suspended for
-leaving the allowed groups, their agents' keys don't work either.
+signed in on another. A sign-in someone has signed out of in Spark alone still says, once the
+provider refuses the rest, whether it vouches for them, so one is asked about even once they've
+signed out of Spark everywhere, and their agents stop when the provider removes them. Spark keeps the
+tokens of the latest five such sign-ins without asking about them meanwhile, so one the provider has
+let expire unused by then counts as refused: if none is left that it takes, their agents wait until
+they sign in again. With a provider that gives no refresh token there's nothing to ask with, so
+nothing does. While someone is suspended for leaving the allowed groups, their agents' keys don't
+work either.
 
 The provider doesn't tell someone removed there from someone who signed out, so they stay a member here,
 listed and in their rooms. When someone is removed at the provider for good, remove them in Spark too, in

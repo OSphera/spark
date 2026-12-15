@@ -888,16 +888,33 @@ const INSERT_IDENTITY_SESSION = `INSERT INTO sessions (id, user_id, token_digest
 const KEEP_GRANT = `INSERT INTO identity_grants (id, issuer, subject, sid, refresh_token, refresh_due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
   ON CONFLICT (issuer, subject, sid) DO UPDATE SET refresh_token = excluded.refresh_token, refresh_due_at = excluded.refresh_due_at, refresh_failing_since = NULL`;
 
+/**
+ * Has the grant ?1, ?2 and ?3 name, by its issuer, its subject and the provider's session, asked about again
+ * from ?4, if it was waiting (`REST_SPARE_GRANTS`), as signing in from there without a new token gives it a
+ * session again.
+ */
+const RESUME_GRANT = `UPDATE identity_grants SET refresh_due_at = ?4 WHERE issuer = ?1 AND subject = ?2 AND sid = ?3 AND refresh_due_at IS NULL`;
+
 /** The id of the grant that the refresh token an account in `identities` still keeps moves to, at most one for each. */
 const MOVED_GRANT = `identities.issuer || ' ' || identities.subject`;
 
 /**
- * Moves the refresh tokens `identities` still keeps, from before each sign-in kept its own, to grants. It and
- * the next run at every alarm, so they find what's left to move by the index of when it's due, in which
- * nothing is left once it's moved, rather than reading every account, or every session that has no grant.
+ * The provider's session that token came from, as far as the sessions from before say: the last sign-in's,
+ * whose token it is, so that signing in again from there takes its place. Null once another grant has it.
  */
-const MOVE_GRANTS = `INSERT INTO identity_grants (id, issuer, subject, refresh_token, refresh_due_at, refresh_failing_since)
-  SELECT ${MOVED_GRANT}, issuer, subject, refresh_token, refresh_due_at, refresh_failing_since FROM identities
+const MOVED_SID = `(SELECT before.identity_sid FROM sessions AS before
+  WHERE before.user_id = identities.user_id AND before.identity_issuer = identities.issuer AND before.identity_grant IS NULL
+    AND NOT EXISTS (SELECT 1 FROM identity_grants AS kept WHERE kept.issuer = identities.issuer AND kept.subject = identities.subject AND kept.sid = before.identity_sid AND kept.id <> ${MOVED_GRANT})
+  ORDER BY before.created_at DESC, before.id DESC LIMIT 1)`;
+
+/**
+ * Moves the refresh tokens `identities` still keeps, from before each sign-in kept its own, to grants. It and
+ * the next run at every alarm, and every sign-in, so they find what's left to move by the index of when it's
+ * due, in which nothing is left once it's moved, rather than reading every account, or every session that
+ * has no grant.
+ */
+const MOVE_GRANTS = `INSERT INTO identity_grants (id, issuer, subject, sid, refresh_token, refresh_due_at, refresh_failing_since)
+  SELECT ${MOVED_GRANT}, issuer, subject, ${MOVED_SID}, refresh_token, refresh_due_at, refresh_failing_since FROM identities
     WHERE refresh_due_at >= 0 AND refresh_token IS NOT NULL
   ON CONFLICT (id) DO UPDATE SET refresh_token = excluded.refresh_token, refresh_due_at = excluded.refresh_due_at, refresh_failing_since = excluded.refresh_failing_since`;
 
@@ -909,20 +926,48 @@ const MOVE_GRANTS_SESSIONS = `UPDATE sessions SET identity_grant = (SELECT ${MOV
 /** Takes them out of `identities`, which then says only whether the provider refuses an account (`REFUSED_ELSEWHERE`). */
 const FORGET_MOVED_TOKENS = `UPDATE identities SET refresh_token = NULL, refresh_due_at = NULL, refresh_failing_since = NULL WHERE refresh_due_at IS NOT NULL`;
 
+/** The statements that move what's left from before, in order. */
+const MOVING_GRANTS = [statement(MOVE_GRANTS), statement(MOVE_GRANTS_SESSIONS), statement(FORGET_MOVED_TOKENS)];
+
 /**
- * Forgets the grants due by ?1 that have no session left, as once someone has signed out here, while their
- * account has another that does, or a later one. Its last stays, as it's all that says whether the provider
- * still vouches for its person, which their agents' keys go by (`REFUSED_ELSEWHERE`).
+ * Stops asking about the grants due by ?1 that have no session left, as once someone has signed out here,
+ * while one that's asked about, and has a session or is later, says whether the provider still vouches for
+ * their person, which their agents' keys go by (`REFUSED_ELSEWHERE`). They're kept, as that one's refusal
+ * may be only of a device signed out there, and then they say (`ASK_WAITING_GRANTS`).
  */
-const FORGET_SPARE_GRANTS = `DELETE FROM identity_grants WHERE refresh_due_at <= ?1
+const REST_SPARE_GRANTS = `UPDATE identity_grants SET refresh_due_at = NULL WHERE refresh_due_at <= ?1
   AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.identity_grant = identity_grants.id)
   AND EXISTS (SELECT 1 FROM identity_grants AS others WHERE others.issuer = identity_grants.issuer AND others.subject = identity_grants.subject AND others.id <> identity_grants.id
-    AND (others.rowid > identity_grants.rowid OR EXISTS (SELECT 1 FROM sessions WHERE sessions.identity_grant = others.id)))`;
+    AND others.refresh_due_at IS NOT NULL AND (others.rowid > identity_grants.rowid OR EXISTS (SELECT 1 FROM sessions WHERE sessions.identity_grant = others.id)))`;
+
+/** How many grants an account keeps waiting, so that signing in and out every day doesn't leave one each time. */
+const WAITING_GRANTS = 5;
+
+/**
+ * Forgets all but the latest of those waiting, of the accounts with one due by ?1, as each that has any
+ * waiting has one asked about every hour. The `+`s keep it to those accounts' own, rather than finding
+ * everyone's waiting by the index of when they're due.
+ */
+const FORGET_WAITING_GRANTS = `DELETE FROM identity_grants WHERE +refresh_due_at IS NULL AND (issuer, subject) IN (SELECT issuer, subject FROM identity_grants WHERE refresh_due_at <= ?1)
+  AND (SELECT count(*) FROM identity_grants AS later WHERE later.issuer = identity_grants.issuer AND later.subject = identity_grants.subject
+    AND +later.refresh_due_at IS NULL AND later.rowid > identity_grants.rowid) >= ${WAITING_GRANTS}`;
+
+/**
+ * Has the grants waiting of the account at issuer ?1 with subject ?2 asked about from ?3, once none of its
+ * others is. They've gone unanswered since ?4, as the last of those had, so that a provider that answers
+ * for nothing isn't given another day for each.
+ */
+const ASK_WAITING_GRANTS = `UPDATE identity_grants SET refresh_due_at = ?3, refresh_failing_since = ?4 WHERE issuer = ?1 AND subject = ?2 AND refresh_due_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM identity_grants AS asked WHERE asked.issuer = ?1 AND asked.subject = ?2 AND asked.refresh_due_at IS NOT NULL)`;
+
+/** Forgets the grants of accounts that are gone, found by those due by ?1: a Worker from before them deletes an account without them. */
+const FORGET_ORPHAN_GRANTS = `DELETE FROM identity_grants WHERE (issuer, subject) IN (SELECT due.issuer, due.subject FROM identity_grants AS due WHERE due.refresh_due_at <= ?1
+  AND NOT EXISTS (SELECT 1 FROM identities WHERE identities.issuer = due.issuer AND identities.subject = due.subject))`;
 
 /** Whether grant ?1 still has the refresh token ?2, so that no sign-in has kept another in its place since. */
 const STILL_ASKED = `EXISTS (SELECT 1 FROM identity_grants WHERE id = ?1 AND refresh_token = ?2)`;
 
-/** Whether it's the last that the account at issuer ?3 with subject ?4 has. */
+/** Whether it's the last that the account at issuer ?3 with subject ?4 has, those waiting among them. */
 const LAST_GRANT = `NOT EXISTS (SELECT 1 FROM identity_grants WHERE issuer = ?3 AND subject = ?4 AND id <> ?1)`;
 
 /** Records that the provider refuses the account, since ?5, once it refuses the last of its grants (`REFUSED_ELSEWHERE`). */
@@ -4217,7 +4262,9 @@ export class WorkspaceStore {
     kept: SignInKept,
   ): Promise<StoredSession | null> {
     const results = await this.db.batch([
-      // Before the session, which keeps which grant is its own.
+      // A token from before first, which this one may take the place of, and both before the session, which
+      // keeps which grant is its own.
+      ...MOVING_GRANTS,
       ...this.keepingGrant(sessionId, account, kept),
       statement(INSERT_LINKED_SESSION, sessionId, tokenDigest, client.ip, client.userAgent, now, userId, account.issuer, kept.sid, account.subject),
       statement(REFRESH_IDENTITY, account.issuer, account.subject, account.name, account.emailAddress, now),
@@ -4228,9 +4275,10 @@ export class WorkspaceStore {
     return row ? storedSession(row) : null;
   }
 
-  /** The statement that keeps the refresh token `kept` has for `account`, if it has one, as the grant of the session `sessionId`, to ask the provider with when it's due. */
+  /** The statement that keeps the refresh token `kept` has for `account`, if it has one, as the grant of the session `sessionId`, to ask the provider with when it's due, or else has the one kept from its session there asked about again. */
   private keepingGrant(sessionId: string, account: LinkedAccount, kept: SignInKept): Statement[] {
-    return kept.refresh ? [statement(KEEP_GRANT, sessionId, account.issuer, account.subject, kept.sid, kept.refresh.sealedToken, kept.refresh.dueAt)] : [];
+    if (kept.refresh) return [statement(KEEP_GRANT, sessionId, account.issuer, account.subject, kept.sid, kept.refresh.sealedToken, kept.refresh.dueAt)];
+    return kept.sid === null ? [] : [statement(RESUME_GRANT, account.issuer, account.subject, kept.sid, Date.now())];
   }
 
   /** The people with sessions a back-channel logout from `issuer` ends (`endLoggedOutSessions`), as it names them. */
@@ -4267,38 +4315,40 @@ export class WorkspaceStore {
    * Ends the sessions that go with `grant`, whose refresh token `asked` the provider at `issuer` has
    * refused since `refusedSince`, as `endLoggedOutSessions` ends those it names, and forgets the grant, all
    * in one transaction: those that came with it, and no other while the account with `subject` has another
-   * grant. Once it was the last, every session the account signed in ends, and the provider is kept to
+   * grant. Once it was the last asked about, those waiting are asked about in its place, from `dueAt`, and
+   * once it was the last of all, every session the account signed in ends, and the provider is kept to
    * refuse it, which holds its person's agents' keys (`HELD_ELSEWHERE`). Does nothing once a sign-in has
    * kept another token in its place, which is the provider's word after this one.
    */
-  async endRefusedGrant(issuer: string, { grant, subject, sealedToken: asked }: DueRefresh, refusedSince: number, code: CloseCode, dueAt: number): Promise<LoggedOutSessions> {
+  async endRefusedGrant(issuer: string, { grant, subject, sealedToken: asked, failingSince }: DueRefresh, refusedSince: number, code: CloseCode, dueAt: number): Promise<LoggedOutSessions> {
     const refused = loggingOut(REFUSED_WITH_GRANT);
     const [, queued, , ended] = await this.db.batch([
-      // The grant goes last, as every statement before finds what it does by it.
+      // The grant goes after them, as each finds what it does by it.
       statement(REFUSE_ACCOUNT, grant, asked, issuer, subject, refusedSince),
       statement(refused.queue, grant, asked, issuer, subject, SESSION_TAG_PREFIX, code, dueAt),
       statement(refused.forgetPushes, grant, asked, issuer, subject),
       statement(refused.end, grant, asked, issuer, subject),
       statement(`DELETE FROM identity_grants WHERE id = ? AND refresh_token = ?`, grant, asked),
+      statement(ASK_WAITING_GRANTS, issuer, subject, dueAt, failingSince),
     ]);
     return { ended: (ended as Array<{ id: string; user_id: UserId }>).map((row) => ({ id: row.id, userId: row.user_id })), queued: queued!.length > 0 };
   }
 
   /**
    * Moves the refresh tokens kept from before each sign-in had its own to grants, forgets those of every
-   * issuer but `issuer`, the provider's, as nothing asks with them, and those due that no session needs
-   * (`FORGET_SPARE_GRANTS`), and answers up to `limit` of those at `issuer` due by `now`, those due longest
-   * first.
+   * issuer but `issuer`, the provider's, as nothing asks with them, and those of accounts that are gone,
+   * leaves those that no session needs waiting (`REST_SPARE_GRANTS`), the latest few of each account, and
+   * answers up to `limit` of those at `issuer` due by `now`, those due longest first.
    */
   async dueRefreshes(issuer: string, now: number, limit: number): Promise<DueRefresh[]> {
     const due = (
       await this.db.batch([
-        statement(MOVE_GRANTS),
-        statement(MOVE_GRANTS_SESSIONS),
-        statement(FORGET_MOVED_TOKENS),
+        ...MOVING_GRANTS,
         // Either side of it, which the index finds, as it can't find what isn't equal.
         statement(`DELETE FROM identity_grants WHERE issuer < ?1 OR issuer > ?1`, issuer),
-        statement(FORGET_SPARE_GRANTS, now),
+        statement(FORGET_ORPHAN_GRANTS, now),
+        statement(REST_SPARE_GRANTS, now),
+        statement(FORGET_WAITING_GRANTS, now),
         statement(`SELECT id, subject, refresh_token, refresh_failing_since FROM identity_grants WHERE refresh_due_at <= ? ORDER BY refresh_due_at LIMIT ?`, now, limit),
       ])
     ).at(-1);
@@ -4338,9 +4388,9 @@ export class WorkspaceStore {
     return settled.length > 0;
   }
 
-  /** Forgets `grant`, whose refresh token `asked` no longer opens, so there's no asking with it, which says nothing of its person. */
-  async forgetGrant(grant: string, asked: string): Promise<void> {
-    await this.db.run(`DELETE FROM identity_grants WHERE id = ? AND refresh_token = ?`, grant, asked);
+  /** Forgets the grant at `issuer` whose refresh token no longer opens, so there's no asking with it, which says nothing of its person, and has those waiting asked about once none else is. */
+  async forgetGrant(issuer: string, { grant, subject, sealedToken: asked, failingSince }: DueRefresh, now: number): Promise<void> {
+    await this.db.batch([statement(`DELETE FROM identity_grants WHERE id = ? AND refresh_token = ?`, grant, asked), statement(ASK_WAITING_GRANTS, issuer, subject, now, failingSince)]);
   }
 
   /** Whether anyone, whatever their status, has an account at `issuer` linked to them. */

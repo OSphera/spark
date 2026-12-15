@@ -223,7 +223,7 @@ describe("Delete my account", () => {
       now,
     );
     await workspaceSql("INSERT INTO identities (issuer, subject, user_id, created_at, updated_at) VALUES ('https://fernwood.memberful.com', '42', ?, ?, ?)", member.user.id, now, now);
-    await workspaceSql("INSERT INTO identity_grants (id, issuer, subject, refresh_token, refresh_due_at) VALUES ('theirs', 'https://fernwood.memberful.com', '42', 'sealed', 9e15), ('someone-elses', 'https://fernwood.memberful.com', '43', 'sealed', 9e15)");
+    await workspaceSql("INSERT INTO identity_grants (id, issuer, subject, refresh_token, refresh_due_at) VALUES ('theirs', 'https://fernwood.memberful.com', '42', 'sealed', 4102444800000), ('someone-elses', 'https://fernwood.memberful.com', '43', 'sealed', 4102444800000)");
 
     await deleteGraces(member);
     for (const table of ["favorites", "recent_searches", "push_subscriptions", "identities", "sessions"]) expect(await rowsOf(table, member.user.id), table).toBe(0);
