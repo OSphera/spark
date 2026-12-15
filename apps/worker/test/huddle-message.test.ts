@@ -407,6 +407,42 @@ describe("A huddle's message in its room", () => {
     await left(adas);
   });
 
+  it("has each phrase in its thread as its tab reads it better, in the order they were said, and as it first read when no better text comes", async () => {
+    const { ada } = await huddlesOn();
+    const room = await freshRoom("better");
+    const grace = await signIn("Grace");
+    const tab = await connect(room, ada);
+    const { socket: adas } = await started(room, ada, tab);
+    const graces = await welcomed(room, grace);
+    const written = async () => {
+      const { creator, plainText } = (await tab.next("message.created")).message;
+      return [creator.id, plainText];
+    };
+    adas.send({ type: "huddle.captions", on: true });
+    graces.send({ type: "huddle.captions", on: true });
+
+    // Grace speaks before the better text of what Ada said has come, and her turn waits behind Ada's.
+    adas.send({ type: "huddle.caption", line: 0, text: "By a solid spout.", whole: true });
+    expect(await graces.next("huddle.captioned")).toEqual({ type: "huddle.captioned", userId: ada.user.id, line: 0, text: "By a solid spout.", whole: true });
+    await reached(adas);
+    graces.send({ type: "huddle.caption", line: 0, text: "Fine, thanks.", final: true });
+    graces.send({ type: "huddle.captions", on: false });
+    await reached(graces);
+    await heardNoMore(tab);
+    adas.send({ type: "huddle.caption", line: 0, text: "By ourselves, but.", final: true });
+    expect([await written(), await written()]).toEqual([
+      [ada.user.id, "By ourselves, but."],
+      [grace.user.id, "Fine, thanks."],
+    ]);
+
+    // Ada leaves before a better text of her last phrase comes, so it's kept as it first read.
+    adas.send({ type: "huddle.caption", line: 1, text: "Goodbye.", whole: true });
+    await reached(adas);
+    await left(adas);
+    expect(await written()).toEqual([ada.user.id, "Goodbye."]);
+    await left(graces);
+  });
+
   it("stays for a reply in its thread, and for a boost, though nobody joined its huddle", async () => {
     const { ada } = await huddlesOn();
     const linus = await signIn("Linus");
