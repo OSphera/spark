@@ -34,7 +34,7 @@ import { PeopleContext } from "@/hooks/use-directory";
 import { useMounted } from "@/hooks/use-mounted";
 import { newRoomPath, useHash } from "@/hooks/use-route";
 import { useTitle } from "@/hooks/use-title";
-import { changeAccount, changeLogo, changeRole, fetchWorkspaceSettings, isSignedOut, regenerateJoinCode, removeLogo, removePerson } from "@/lib/api";
+import { changeAccount, changeLogo, changeRole, fetchWorkspaceSettings, isSignedOut, regenerateJoinCode, removeLogo, removePerson, signInOnlyWithSso } from "@/lib/api";
 import { HUDDLE_CHAT_TITLE } from "@/lib/huddle-chat";
 import { logoVariantsOf } from "@/lib/previews";
 import { apart } from "@/lib/room-list";
@@ -386,6 +386,22 @@ export function WorkspaceSettingsPage({
   const showHuddles = (huddles: WorkspaceSettings["huddles"]) => setSettings((settings) => settings && { ...settings, huddles });
   /** Shows the single sign-on provider as Set up single sign-on, or removing it, changes it, which only workspace settings shows. */
   const showSso = (sso: WorkspaceSettings["sso"]) => setSettings((settings) => settings && { ...settings, sso });
+  /** Makes single sign-on the only way in, then calls `settled`, whether it did or not. */
+  const makeSsoOnly = (settled: () => void) => {
+    const answered = askForAccount();
+    signInOnlyWithSso().then(
+      (account) => {
+        answered(account);
+        settled();
+        if (mounted.current) setSettings((settings) => settings && { ...settings, account });
+      },
+      (error: unknown) => {
+        if (!mounted.current && !isSignedOut(error)) return;
+        settled();
+        onFailed(error);
+      },
+    );
+  };
 
   // Regenerate join link: no confirmation first, and no notice after.
   const regenerate = () => {
@@ -614,6 +630,7 @@ export function WorkspaceSettingsPage({
                   onSetUpTurnstile={() => setSettingUpTurnstile(true)}
                   onSetUpSso={(then) => setSsoSetup({ then })}
                   onSsoForgotten={showSso}
+                  onSsoOnly={makeSsoOnly}
                   onFailed={onFailed}
                   joinLink={settings.joinCode !== null && <InviteLink joinCode={settings.joinCode} onRegenerate={regenerate} regenerating={regenerating} />}
                 />
@@ -628,13 +645,16 @@ export function WorkspaceSettingsPage({
                     onFailed={onFailed}
                   />
                 )}
-                <InviteByEmail
-                  invitations={settings.invitations}
-                  emails={sendsEmail(settings.email)}
-                  onSetUpEmail={() => setUpEmail()}
-                  onInvitationsChanged={changeInvitations}
-                  onFailed={onFailed}
-                />
+                {/* No invitation's link works while single sign-on is the only way in. */}
+                {!account.ssoOnly && (
+                  <InviteByEmail
+                    invitations={settings.invitations}
+                    emails={sendsEmail(settings.email)}
+                    onSetUpEmail={() => setUpEmail()}
+                    onInvitationsChanged={changeInvitations}
+                    onFailed={onFailed}
+                  />
+                )}
                 <EmailSettings
                   email={settings.email}
                   askForAccount={askForAccount}

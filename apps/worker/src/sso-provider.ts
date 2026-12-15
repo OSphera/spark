@@ -62,6 +62,12 @@ export function ssoSecretsOf(env: Env): OidcClient | null {
 }
 
 /**
+ * Whether the deployment turns Single sign-on only off, with the secret `SSO_ONLY` as `off`: the way
+ * back in when nobody can sign in with the provider. It says nothing otherwise, and never turns it on.
+ */
+export const ssoOnlyHeldOff = (env: Env) => env.SSO_ONLY?.trim().toLowerCase() === "off";
+
+/**
  * The provider, from the deployment's secrets and what the card saved, or null while there's none: while
  * neither gives its issuer, app and secret, or the secret saved doesn't open under SESSION_SECRET, as
  * once that's changed, when it's as if it weren't set up until an administrator sets it up again.

@@ -687,6 +687,12 @@ export interface Account {
    */
   ssoJoin: boolean;
   /**
+   * Whether the single sign-on provider is the only way in, as an administrator it signed in has it
+   * (`SSO_ONLY_PATH`): no one joins or signs in any other way, whatever the other switches say
+   * (`joinsWithLink`, `signsUpOpenly`, `signsUpWithEmailDomain`). There only while it's on.
+   */
+  ssoOnly?: boolean;
+  /**
    * Whether people with an email address at one of `emailDomains` may join with a link Ember emails
    * them, which they ask for at `/join/email`, and which an administrator turns on in Membership as Email
    * domain. Off until one does.
@@ -984,14 +990,18 @@ export interface AccountSettings {
   emailDomainSignUp?: boolean;
 }
 
-/** Whether the join link lets people in: its switch is on. */
-export const joinsWithLink = (account: Pick<Account, "joinLink">) => account.joinLink;
+/** Whether the join link lets people in: its switch is on, and single sign-on isn't the only way in. */
+export const joinsWithLink = (account: Pick<Account, "joinLink" | "ssoOnly">) => account.joinLink && !account.ssoOnly;
 
-/** Whether anyone may create an account at `/join`: Open is on. */
-export const signsUpOpenly = (account: Pick<Account, "openSignUp">) => account.openSignUp;
+/** Whether anyone may create an account at `/join`: Open is on, and single sign-on isn't the only way in. */
+export const signsUpOpenly = (account: Pick<Account, "openSignUp" | "ssoOnly">) => account.openSignUp && !account.ssoOnly;
 
-/** Whether people may join with an email address at the workspace's email domains: Email domain is on, with a domain to let in. */
-export const signsUpWithEmailDomain = (account: Pick<Account, "emailDomainSignUp" | "emailDomains">) => account.emailDomainSignUp && account.emailDomains.length > 0;
+/**
+ * Whether people may join with an email address at the workspace's email domains: Email domain is on,
+ * with a domain to let in, and single sign-on isn't the only way in.
+ */
+export const signsUpWithEmailDomain = (account: Pick<Account, "emailDomainSignUp" | "emailDomains" | "ssoOnly">) =>
+  account.emailDomainSignUp && account.emailDomains.length > 0 && !account.ssoOnly;
 
 /** The most domains Email domain lets in, which every page carries while it's on. */
 export const MAX_EMAIL_DOMAINS = 100;
@@ -1128,7 +1138,7 @@ export interface PersonAnswer {
   person: Person;
   /**
    * The id in a new sign-in link for them (`transferLink`), which administrators are given for anyone
-   * active who isn't a bot.
+   * active who isn't a bot, unless single sign-on is the only way in.
    */
   transferId?: string;
   /** What an agent's page tells everyone of it, for an agent an administrator made, until it's deleted. */
@@ -1166,8 +1176,11 @@ export interface Profile {
 /** What `GET /api/users/me/profile` answers, and `PATCH` once it has saved. */
 export interface ProfileAnswer {
   profile: Profile;
-  /** The id in a new sign-in link for you (`transferLink`), as each of the profile pages shows a new one. */
-  transferId: string;
+  /**
+   * The id in a new sign-in link for you (`transferLink`), as each of the profile pages shows a new one.
+   * Left out while single sign-on is the only way in, when no link signs anyone in.
+   */
+  transferId?: string;
 }
 
 /**

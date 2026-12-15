@@ -351,7 +351,8 @@ Workspace settings' Membership, where each way has a switch:
   only the emails the provider takes, and until Ember has Turnstile's keys, each network can ask for
   10 links an hour. Each link is an email, so the provider's limits apply.
 - [Single sign-on](#single-sign-on), below, off until it's turned on, which takes a provider set up
-  first, lets in the people of an identity provider that speaks OpenID Connect.
+  first, lets in the people of an identity provider that speaks OpenID Connect. It can also be made
+  [the only way in](#single-sign-on-only).
 
 While Open is on, Join link and Email domain are set aside, keeping their settings. With all four
 off, only the people administrators invite by email, below, can join.
@@ -423,7 +424,7 @@ an account someone already has here: someone new whose email address someone her
 turned away and asked to sign in with their password, and people who joined another way keep
 signing in as they did. Single sign-on is a way in beside the others, so to have only the provider's
 people join, turn off the join link, Open and Email domain; administrators, and the people they
-invite, keep their passwords.
+invite, keep their passwords, unless you make it [the only way in](#single-sign-on-only).
 
 The card's Allowed groups keep Ember to the people in at least one of them, as the claim the card
 names lists them: `groups` unless it says otherwise, as a list of names or an object keyed by them.
@@ -463,8 +464,9 @@ When the provider refuses someone's refresh token, or hasn't answered for it in 
 personal agents they made wait too: they read, post and follow huddles again once their person signs in
 with the provider again. Once it's forgotten, or another takes its place, they wait until their person
 signs in as Spark then lets them, as with an administrator's sign-in link: changing the provider alone
-gives nobody it had refused their agents back. Someone who has a password in Spark has another way in, so their agents' keys
-go on working. A back-channel logout alone holds no key, as signing out at the provider sends one: the
+gives nobody it had refused their agents back. Someone who has a password in Spark has another way in,
+so their agents' keys go on working, unless [single sign-on is the only way in](#single-sign-on-only).
+A back-channel logout alone holds no key, as signing out at the provider sends one: the
 next hourly check asks, and holds them if the provider refuses. With a provider that gives no refresh
 token there's nothing to ask with, so nothing does. While someone is suspended for leaving the allowed
 groups, their agents' keys don't work either.
@@ -499,6 +501,69 @@ Some providers need a word of care:
 - Keycloak gives refresh tokens for `offline_access` only to people with the role of that name, which
   its default roles include; someone without it can't sign in, since Ember asks for it whenever the
   discovery document lists it.
+
+#### Single sign-on only
+
+On a Spark whose people all have accounts at the provider, such as one a community runs beside its own
+membership, an administrator can make the provider the only way in, with Single sign-on only on the
+card. While it's on:
+
+- Nobody signs in with a password, administrators included, nor as a guest, nor with a sign-in link,
+  and no password is reset. The sign-in page offers Sign in with the provider and nothing else.
+- Nobody joins with the join link, Open, Email domain or an invitation, whatever their switches say,
+  nor with an invitation sent before. Whether the provider's people join is still up to the Single
+  sign-on switch and Allowed groups.
+- Only sessions the provider started count. Every other one ends as it's turned on, a guest's and one
+  that joining started included.
+- [People's agents](#peoples-agents) go with their people. The agent of someone with no account at the
+  provider, or whom the provider refuses, waits: its key works again once they sign in with the
+  provider, or Single sign-on only is turned off. Signing out of Ember doesn't make it wait.
+- Bots that administrators make are no one's, and keep their keys. A key signs nobody in.
+- The provider can't be removed from the card, nor given another issuer. Its name, groups and client
+  secret can still change.
+
+It can be turned on only by an administrator who signed in with the provider themselves, so that
+whoever turns it on is sure to get back in. On a new Spark:
+
+1. Set up Spark, which makes the first administrator, with a password. Give that account an email
+   address the provider doesn't give for anyone, since Spark turns away someone new whose address is
+   taken.
+2. Set up the provider on the card, and turn on Single sign-on.
+3. Sign in with the provider in another browser, as whoever will look after this Spark, which makes
+   them a member.
+4. In the first browser, make that member an administrator, with the crown beside their name in
+   Workspace settings' Membership.
+5. In the second, turn on Single sign-on only. The first browser is signed out, and the account that
+   set Spark up signs in no more.
+
+Administrators need no Allowed group, so one who leaves theirs still gets in. One whose account at the
+provider is removed doesn't, though, and if they were the only administrator who signs in with it,
+nobody administers Spark. So make at least two people administrators.
+
+Nobody can turn it off in Ember, so that nobody who borrows an administrator's browser can bring every
+old password back. Whoever deploys it can, as when the provider is gone for good, a wrong client secret
+keeps everyone out, or no administrator is left who can sign in:
+
+```sh
+echo off | pnpm exec wrangler secret put SSO_ONLY     # add --name <worker> for a Worker not named in wrangler.jsonc
+```
+
+Every way in then works as its switch says, and the account that set Spark up signs in with its password
+and administers it again. If that password is lost too, [reset it](#resetting-a-password). Single
+sign-on only stays off once the secret is deleted, until an administrator who has signed in with the
+provider turns it on again, which they can't before the secret is deleted:
+
+```sh
+pnpm exec wrangler secret delete SSO_ONLY
+```
+
+`pnpm run deploy` uploads the secret when its environment has it, and the Preview workflow passes a
+repository secret of the same name through. No other value does anything. Single sign-on only is also
+off while there's no provider to sign in with, or the deployment's secrets give one with another
+issuer, and on again once its own is back.
+
+Spark's desktop app can't sign in with the provider yet, as above, so while this is on people use Spark
+in a browser.
 
 #### Zitadel
 
@@ -695,7 +760,8 @@ Ember starts, to 10. Lowering it turns nobody's agents off; it stops them making
   ban is lifted. Someone who deletes their own account turns theirs off the same way, and what the
   agents wrote stays, as it does when their person is banned. While a person is suspended, or the
   single sign-on provider that signs them in refuses them, until they sign in with it again, their
-  agents' keys don't work either. An administrator sees everyone's agents, with whose each is and its rooms,
+  agents' keys don't work either, nor do those of someone without an account there while [single sign-on
+  is the only way in](#single-sign-on-only). An administrator sees everyone's agents, with whose each is and its rooms,
   under People's agents, and can turn any off. An agent turned off, or deleted, keeps its messages,
   still shown as its person's agent's; it can't be turned on again, but its person can make another.
 - **Mentions and replies.** Anyone in a room with an agent can mention it, as anyone. A person's agent has no
@@ -1141,7 +1207,8 @@ What a self-hoster should know, beyond keeping the setup password and link to th
   browser reports it to `/csp-report` and the Worker logs it, so look there if a page misbehaves.
 - Link previews and bot cards show images from other sites, which load without a referrer: a site
   sees the reader's IP address, but not which Ember shows its image.
-- An administrator can make a sign-in link for anyone, administrators included, which signs in as
+- Unless [single sign-on is the only way in](#single-sign-on-only), an administrator can make a
+  sign-in link for anyone, administrators included, which signs in as
   that person for 4 hours, more than once, while the session that showed it is still signed in as an
   administrator. Your own link works only while the session that showed it does, so signing out, a
   password reset, or a new password saved in another session ends it. A new password saved in the

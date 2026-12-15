@@ -895,6 +895,12 @@ describe("Ways to join", () => {
     expect(signsUpOpenly({ openSignUp: false })).toBe(false);
   });
 
+  it("lets no one join any of these ways while single sign-on is the only way in, whatever their switches say", () => {
+    expect(joinsWithLink({ joinLink: true, ssoOnly: true })).toBe(false);
+    expect(signsUpOpenly({ openSignUp: true, ssoOnly: true })).toBe(false);
+    expect(signsUpWithEmailDomain({ emailDomainSignUp: true, emailDomains: ["example.com"], ssoOnly: true })).toBe(false);
+  });
+
   it("takes Single sign-on's switch, and none for Memberful or SSO only, which Spark doesn't have", () => {
     expect(parseAccountChanges({ settings: { ssoJoin: true } })).toEqual({ settings: { ssoJoin: true } });
     for (const setting of ["memberfulJoin", "memberfulSignIn", "ssoSignIn"]) {

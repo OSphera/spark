@@ -13,6 +13,7 @@ import {
   TURNSTILE_FAILED,
   type PasswordResetDone,
 } from "@ember/protocol";
+import { SSO_SIGN_IN_NEEDED } from "@ember/protocol/sso";
 import { clientOf, newSessionToken, sessionCookie, tokenDigest } from "./auth";
 import { jsonBodyOf } from "./bodies";
 import type { Env } from "./env";
@@ -55,7 +56,8 @@ async function newResetCode(env: Env): Promise<NewResetCode> {
  * `POST /api/password_resets`, `{ emailAddress, turnstileToken? }`: emails a code to reset their password
  * to whoever has the address, if anyone, answering 202 before it's emailed, and whether or not anyone has
  * it. Turnstile's check comes first, while Ember has a widget's keys, and else the network's limit,
- * which stands in for it. It answers 503 while Ember can't send email.
+ * which stands in for it. It answers 503 while Ember can't send email, and 403 while single sign-on is
+ * the only way in, as a new password with a code does.
  */
 export async function askForPasswordReset(request: Request, env: Env): Promise<Response> {
   const asked = parsePasswordResetRequest(await jsonBodyOf(request));
@@ -67,6 +69,7 @@ export async function askForPasswordReset(request: Request, env: Env): Promise<R
   }
   // Turnstile's check stops the scripts the network's limit guards against, so it holds only without its keys.
   const outcome = await workspace(env).askForPasswordReset(client.ip ?? "unknown", asked.emailAddress, await newResetCode(env), turnstile === null);
+  if (outcome === "sso only") return formAnswer({ error: SSO_SIGN_IN_NEEDED }, 403);
   if (outcome === "unsendable") return formAnswer({ error: CANT_EMAIL_CODES }, 503);
   if (outcome === "limited") return formAnswer({ error: PASSWORD_RESETS_LIMITED }, 429);
   return formAnswer({}, 202);
@@ -90,6 +93,7 @@ export async function resetPasswordWithCode(request: Request, env: Env): Promise
   const client = clientOf(request);
   const codeDigest = await resetCodeDigest(reset.code, env);
   const checked = await workspace(env).beginPasswordReset(client.ip ?? "unknown", reset.emailAddress, codeDigest);
+  if (checked === "sso only") return formAnswer({ error: SSO_SIGN_IN_NEEDED }, 403);
   if (checked === "limited") return formAnswer({ error: PASSWORD_RESET_LIMITED }, 429);
   if (checked === "wrong") return codeWrong();
 

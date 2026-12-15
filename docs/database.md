@@ -764,7 +764,9 @@ Objects, D1 or speed call for something else.
   accounts in `identities` by its issuer and the ID token's `sub`, and suspends someone outside the
   groups it lets in as a lapsed membership does, with no table of its own. The provider the Single
   sign-on card sets up is the account's `sso` setting, its client secret sealed under SESSION_SECRET,
-  beside `sso_join`. Ember's `sso_sign_in`, and the card's `links_verified_emails`, which linked an
+  beside `sso_join`, and `sso_only`, the issuer of the provider an administrator made the only way in,
+  which holds only while that's the provider's issuer. A session counts then only when its
+  `identity_issuer` is that issuer. Ember's `sso_sign_in`, and the card's `links_verified_emails`, which linked an
   address the provider verified by `users.email_verified_at`, are ignored: Spark links nobody by
   email address.
   Workspace migration 0079 adds what Memberful lacks. `identities.refresh_token` keeps the refresh
@@ -772,8 +774,9 @@ Objects, D1 or speed call for something else.
   Workspace's alarm next asks the provider with it, without a queue. Settling one checks that the
   token is still the one it asked with, so a sign-in meanwhile keeps its own. Once the provider refuses
   it, or hasn't answered in a day, the token goes while `refresh_failing_since` stays, until the next
-  sign-in there, or, once it's no longer the provider, the next sign-in at all, and meanwhile the keys of that person's agents aren't taken, unless they have a
-  password. `sessions.identity_issuer`
+  sign-in there, or, once it's no longer the provider, the next sign-in at all, and meanwhile the keys
+  of that person's agents aren't taken, unless they have a password and `sso_only` isn't set. While it
+  is, they're taken only for someone with a row for its issuer that it hasn't refused. `sessions.identity_issuer`
   and `identity_sid` say which provider and which of its sessions signed a session in, indexed
   together, so a back-channel logout ends just those, or, by subject, the sessions any of that
   account's sign-ins started, which a password's sessions never are. `identities.via` says which way

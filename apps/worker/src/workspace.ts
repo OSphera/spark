@@ -12,6 +12,7 @@ import {
   emailSignUpLink,
   INVITATION_DAYS,
   invitationLink,
+  joinsWithLink,
   isReservedName,
   isRoomId,
   mailboxOf,
@@ -176,7 +177,7 @@ import { seal, unseal } from "./sealed";
 import { isToken } from "./secrets";
 import { SessionCache } from "./session-cache";
 import { discover, refreshTokens } from "./oidc";
-import { claimsOf, isAllowed, namelessMember, sameSignInRules, ssoProviderOf, ssoSettingsOf, toldAlike, type MemberElsewhere, type SsoProvider } from "./sso-provider";
+import { claimsOf, isAllowed, namelessMember, sameSignInRules, ssoOnlyHeldOff, ssoProviderOf, ssoSettingsOf, toldAlike, type MemberElsewhere, type SsoProvider } from "./sso-provider";
 import { CLOSE_REASONS, closeTooLarge, isTooLarge, MAX_WORKSPACE_FRAME_SIZE, RESERVED_CLOSE_CODES } from "./sockets";
 import type { Transfer } from "./transfers";
 import type { TurnstileKeys } from "./turnstile";
@@ -408,7 +409,7 @@ const sameDomains = (domains: string[], kept: string[]) => domains.length === ke
 const sameWords = (words: readonly string[], kept: readonly string[]) => words.length === kept.length && words.every((word, index) => word === kept[index]);
 
 /** Whether Email domain lets people at `domain` join `account`. */
-const letsInEmailDomain = (account: Pick<Account, "emailDomainSignUp" | "emailDomains">, domain: string) =>
+const letsInEmailDomain = (account: Pick<Account, "emailDomainSignUp" | "emailDomains" | "ssoOnly">, domain: string) =>
   signsUpWithEmailDomain(account) && account.emailDomains.includes(domain);
 
 /** The mailbox `account`'s email comes from: its From address, under the workspace's name unless that names another (`mailboxUnder`), or null while it has none. */
@@ -436,6 +437,7 @@ const accountOf = (
     joinLink,
     openSignUp,
     ssoJoin,
+    ssoOnly,
     emailDomainSignUp,
     emailDomains,
     navigationIcons,
@@ -461,6 +463,7 @@ const accountOf = (
   joinLink,
   openSignUp,
   ssoJoin,
+  ...(ssoOnly && { ssoOnly }),
   emailDomainSignUp,
   emailDomains: emailDomainSignUp ? emailDomains : [],
   navigationIcons,
@@ -654,7 +657,8 @@ const linkedAccountOf = (issuer: string, member: MemberElsewhere): LinkedAccount
 
 /** Your profile, and the sign-in link it shows you, by the session asking, which the Worker signs. */
 export interface YourProfile {
-  transfer: Transfer;
+  /** Null while single sign-on is the only way in, when no link signs anyone in. */
+  transfer: Transfer | null;
   profile: Profile;
 }
 
@@ -663,7 +667,8 @@ export interface ShownPerson {
   person: DirectoryEntry | ProfileEntry;
   /**
    * The sign-in link the page gives for them, by the session asking, as Campfire's gives one to
-   * administrators when they're active and aren't a bot (users/show.html.erb), or null.
+   * administrators when they're active and aren't a bot (users/show.html.erb), or null, as it is while
+   * single sign-on is the only way in.
    */
   transfer: Transfer | null;
   /** What the page tells everyone of an agent an administrator made, or null for anyone else. */
@@ -780,7 +785,13 @@ export interface ClickAccess extends WebhookAccess {
  * someone new would have someone's email address, or another provider took the place of the one they
  * signed in with meanwhile.
  */
-export type SsoRefusal = "off" | "refused" | "membership" | "taken" | "failed";
+export type SsoRefusal = "off" | "refused" | "membership" | "taken" | "taken_only" | "failed";
+
+/**
+ * Why Single sign-on only can't be turned on: no provider is set up, the deployment holds it off, or
+ * whoever asks didn't sign in with the provider, so that turning it on would shut them out.
+ */
+export type SsoOnlyRefusal = "not set up" | "held off" | "signed in otherwise";
 
 /** What a join link does: joins, is off while an administrator has turned it off, or isn't the join link. */
 
@@ -824,7 +835,7 @@ export type EmailLinkAsk = "asked" | "off" | "limited" | "unsendable";
  * What asking for a code to reset a password came to: "asked", whatever Ember goes on to email, if
  * anything, "limited" past the network's limit, and "unsendable" while Ember can't send email.
  */
-export type PasswordResetAsk = "asked" | "limited" | "unsendable";
+export type PasswordResetAsk = "asked" | "limited" | "unsendable" | "sso only";
 
 /** A new code for Ember to email to reset a password: the code, which only the email holds, and its digest, which the Workspace keeps in its place. */
 export interface NewResetCode {
@@ -1298,7 +1309,7 @@ export class Workspace extends DurableObject<Env> {
     if (this.knownAccount) return this.knownAccount;
     const changes = this.accountChanges;
     const stored = await this.store.account();
-    const account = stored && (await this.withSsoSetUp(stored));
+    const account = stored && (await this.withSsoSetUp(await this.withSsoOnlyAllowed(stored)));
     if (changes === this.accountChanges) this.knownAccount = account;
     return account;
   }
@@ -1306,11 +1317,31 @@ export class Workspace extends DurableObject<Env> {
   /**
    * `account` with single sign-on's switch off while there's no provider to sign in with, as once the
    * deployment's secrets that gave it are taken away, or its saved secret no longer opens under
-   * SESSION_SECRET.
+   * SESSION_SECRET, and with single sign-on the only way in only while the provider is the one an
+   * administrator made that, so that nobody is left without a way in by another taking its place.
    */
   private async withSsoSetUp(account: JoinableAccount): Promise<JoinableAccount> {
-    if (!account.ssoJoin) return account;
-    return (await ssoProviderOf(this.env, account.sso)) ? account : { ...account, ssoJoin: false };
+    if (!account.ssoJoin && account.ssoOnlyIssuer === null) return account;
+    const provider = await ssoProviderOf(this.env, account.sso);
+    return { ...account, ssoJoin: account.ssoJoin && provider !== null, ssoOnly: provider !== null && provider.issuer === account.ssoOnlyIssuer };
+  }
+
+  /**
+   * `account` with Single sign-on only turned off, if the deployment holds it off (`ssoOnlyHeldOff`).
+   * It's stored as off, so that taking the secret away again doesn't shut anyone out: an administrator
+   * turns it back on, once signing in with the provider works.
+   */
+  private async withSsoOnlyAllowed(account: JoinableAccount): Promise<JoinableAccount> {
+    if (account.ssoOnlyIssuer === null || !ssoOnlyHeldOff(this.env)) return account;
+    const updatedAt = new Date().toISOString();
+    await this.store.changeAccount({ ssoOnlyIssuer: null }, updatedAt);
+    console.log("SSO_ONLY is off, so single sign-on is no longer the only way in.");
+    return { ...account, ssoOnly: false, ssoOnlyIssuer: null, updatedAt };
+  }
+
+  /** Whether single sign-on is the only way in, when nobody joins or signs in any other way. */
+  async signsInOnlyWithSso(): Promise<boolean> {
+    return (await this.joinableAccount())?.ssoOnly ?? false;
   }
 
   /**
@@ -1333,19 +1364,21 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * What the join link with `code` does: "not found" unless `code` is the workspace's join code, which it
-   * can't be before first run, and "off" while an administrator has turned it off.
+   * can't be before first run, and "off" while an administrator has turned it off, or single sign-on is
+   * the only way in.
    */
   async joinLink(code: string): Promise<JoinLink> {
     const account = await this.joinableAccount();
     if (account === null || !isCode(code, account.joinCode)) return "not found";
-    return account.joinLink ? "joins" : "off";
+    return joinsWithLink(account) ? "joins" : "off";
   }
 
   /**
    * What the app asks first: the account, if it's set up, who `credentials` signs in, if anyone, what it
    * calls the single sign-on provider the sign-in page offers Sign in with, if it offers one
    * (`offersSsoSignIn`), whether it offers to
-   * email a code to reset a password, which it does while Ember can send email, and the site key of the
+   * email a code to reset a password, which it does while Ember can send email and passwords sign people
+   * in, and the site key of the
    * Turnstile widget an administrator gave Ember, while it has one (`savedTurnstileKeys`). A page opened
    * at `deployedAddress`, where a deploy puts Ember, which it's null anywhere else, tells Ember where that
    * is.
@@ -1371,7 +1404,7 @@ export class Workspace extends DurableObject<Env> {
       account: account && (await this.shownAccount(account)),
       user,
       signInWithSso,
-      passwordResetCodes: account !== null && this.sendsEmail(account),
+      passwordResetCodes: account !== null && !account.ssoOnly && this.sendsEmail(account),
       turnstileSiteKey: turnstile?.siteKey ?? null,
     };
   }
@@ -1413,11 +1446,12 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * What the sign-in page calls the single sign-on provider, while it offers Sign in with it: while single
-   * sign-on lets its people join, or anyone here is linked to an account there. Null while it offers none.
+   * sign-on lets its people join, or is the only way in, or anyone here is linked to an account there. Null
+   * while it offers none.
    */
   async offersSsoSignIn(): Promise<string | null> {
     const [account, provider] = await Promise.all([this.joinableAccount(), this.ssoProvider()]);
-    return provider && (await this.offersSignInAt(provider.issuer, account?.ssoJoin ?? false)) ? provider.name : null;
+    return provider && (await this.offersSignInAt(provider.issuer, account !== null && (account.ssoJoin || account.ssoOnly))) ? provider.name : null;
   }
 
   /** Whether signing in at `issuer` is offered: while it `joins` people, or anyone here is linked to an account there. */
@@ -1872,15 +1906,57 @@ export class Workspace extends DurableObject<Env> {
    * Sets up the single sign-on provider as the person `credentials` signs in, once the Worker has checked
    * its discovery document, or forgets it, as turning the Single sign-on card off does, answering the
    * provider as it is then: the deployment's secrets', if they give one. While there's no provider left,
-   * single sign-on is off. "forbidden" unless they're an administrator, and null without a
-   * valid session.
+   * single sign-on is off. "only way in" for a change that would take away the provider while that's the
+   * only way in, or give it another issuer, "forbidden" unless they're an administrator, and null without
+   * a valid session.
    */
-  async changeSso(credentials: Credentials, sso: SavedSso | null): Promise<{ sso: SsoSettings | null } | "forbidden" | null> {
+  async changeSso(credentials: Credentials, sso: SavedSso | null): Promise<{ sso: SsoSettings | null } | "only way in" | "forbidden" | null> {
     return this.administerAccount(credentials, async (account) => {
-      const kept = await this.withSsoSetUp({ ...account, sso });
-      await this.publishAccount(kept, (now) => this.store.changeAccount({ sso, ssoJoin: kept.ssoJoin }, now));
       const provider = await ssoProviderOf(this.env, sso);
+      // Turning passwords back on by way of the provider would be another way to turn it off.
+      if (account.ssoOnly && provider?.issuer !== account.ssoOnlyIssuer) return "only way in";
+      // One kept from before the provider went missing was turned on with that one, as it was then.
+      const ssoOnlyIssuer = account.ssoOnly ? account.ssoOnlyIssuer : null;
+      const kept = await this.withSsoSetUp({ ...account, sso, ssoOnlyIssuer });
+      await this.publishAccount(kept, (now) => this.store.changeAccount({ sso, ssoJoin: kept.ssoJoin, ssoOnlyIssuer }, now));
       return { sso: provider && ssoSettingsOf(provider) };
+    });
+  }
+
+  /**
+   * Makes the single sign-on provider the only way in as the person `credentials` signs in, answering the
+   * account as it is then: no one joins or signs in any other way, and every session the provider didn't
+   * start ends, its sockets closing, here at once and in every room through the outbox, as signing out
+   * closes them. Why it can't be, as `SsoOnlyRefusal` has it, "forbidden" unless they're an administrator,
+   * or null without a valid session. Only the deployment turns it off again (`ssoOnlyHeldOff`).
+   */
+  async signInOnlyWithSso(credentials: Credentials): Promise<Account | SsoOnlyRefusal | "forbidden" | null> {
+    const session = await this.session(credentials);
+    if (!session) return null;
+    return this.closingSockets(async () => {
+      if (!(await this.store.isAdministrator(session.user.id))) return "forbidden";
+      const account = (await this.joinableAccount())!;
+      if (account.ssoOnly) return this.shownAccount(account);
+      if (ssoOnlyHeldOff(this.env)) return "held off";
+      const issuer = (await this.ssoProvider())?.issuer;
+      if (issuer === undefined) return "not set up";
+      if (session.issuer !== issuer) return "signed in otherwise";
+      const now = Date.now();
+      const found = await this.store.sessionsOtherwise(issuer);
+      let done: LoggedOutSessions | null = null;
+      try {
+        return await this.publishAccount({ ...account, ssoOnly: true, ssoOnlyIssuer: issuer }, async (at) => {
+          done = await this.sessions.change(
+            (kept) => kept.issuer !== issuer,
+            () => this.store.signInOnlyWith(issuer, CloseCode.Reconnect, now, at),
+          );
+        });
+      } finally {
+        // Whether or not it saved: the sockets of sessions that didn't end are let in again.
+        const { ended, queued } = (done as LoggedOutSessions | null) ?? { ended: found.map((id) => ({ id })), queued: true };
+        for (const { id } of ended) this.closeSockets(sessionTag(id), CloseCode.Reconnect);
+        if (queued) await this.revocationsQueued(now);
+      }
     });
   }
 
@@ -2326,22 +2402,24 @@ export class Workspace extends DurableObject<Env> {
    * without a valid session. An address someone has an account with already, whatever its case, isn't
    * invited, and one invited already gets a new link in place of its old one. The links are emailed from
    * the From address while Ember can send email, and the answer holds each one that wasn't, for the
-   * administrator to send themselves. `origin` is Ember's address, where links go.
+   * administrator to send themselves. "sso only" while single sign-on is the only way in, when no link
+   * joins. `origin` is Ember's address, where links go.
    */
-  async invite(credentials: Credentials, invitations: Array<{ emailAddress: string; link: NewEmailLink }>, origin: string): Promise<Invited | "forbidden" | null> {
+  async invite(credentials: Credentials, invitations: Array<{ emailAddress: string; link: NewEmailLink }>, origin: string): Promise<Invited | "sso only" | "forbidden" | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     const times = invitationTimes();
     // Saved one at a time, as people join, but sent afterwards, so that sending never holds up a join.
     const saved = await this.oneAtATime(async () => {
       if (!(await this.store.isAdministrator(user.id))) return "forbidden";
+      if (await this.signsInOnlyWithSso()) return "sso only";
       const taken = await this.store.takenEmailAddresses(invitations.map(({ emailAddress }) => emailAddress));
       const inviting = invitations.filter(({ emailAddress }) => !taken.has(emailAddress.toLowerCase()));
       const links = inviting.map(({ emailAddress, link }) => ({ id: sortableId(), emailAddress, tokenDigest: link.digest }));
       const ids = await this.store.saveInvitations(links, user.id, times.createdAt, times.expiresAt);
       return { account: (await this.joinableAccount())!, inviting: inviting.map((invitation, index) => ({ ...invitation, ...times, id: ids[index]! })) };
     });
-    if (saved === "forbidden") return saved;
+    if (typeof saved === "string") return saved;
     const delivered = new Map((await this.deliverInvitations(saved.account, user, saved.inviting, origin)).map((sent) => [sent.invitation.emailAddress, sent]));
     return {
       outcomes: invitations.map(({ emailAddress }) => {
@@ -2354,15 +2432,17 @@ export class Workspace extends DurableObject<Env> {
   /**
    * Gives the invitation with `id` a new link, the one `link`'s secret makes, in place of its old one, as
    * the person `credentials` signs in, and emails it as `invite` does, answering the invitation with the
-   * link if it wasn't emailed: "not found" once it's been accepted or revoked, "forbidden" unless they're
-   * an administrator, or null without a valid session.
+   * link if it wasn't emailed: "not found" once it's been accepted or revoked, "sso only" while single
+   * sign-on is the only way in, "forbidden" unless they're an administrator, or null without a valid
+   * session.
    */
-  async resendInvitation(credentials: Credentials, id: string, link: NewEmailLink, origin: string): Promise<ResentInvitation | "not found" | "forbidden" | null> {
+  async resendInvitation(credentials: Credentials, id: string, link: NewEmailLink, origin: string): Promise<ResentInvitation | "not found" | "sso only" | "forbidden" | null> {
     const user = await this.authenticate(credentials);
     if (!user) return null;
     const times = invitationTimes();
     const renewed = await this.oneAtATime(async () => {
       if (!(await this.store.isAdministrator(user.id))) return "forbidden";
+      if (await this.signsInOnlyWithSso()) return "sso only";
       const emailAddress = await this.store.renewInvitation(id, link.digest, user.id, times.createdAt, times.expiresAt);
       return emailAddress === null ? "not found" : { account: (await this.joinableAccount())!, emailAddress };
     });
@@ -2406,7 +2486,8 @@ export class Workspace extends DurableObject<Env> {
   /**
    * What the link whose secret has the digest `linkDigest` is, and whom it's for, while it works, which
    * looking spends nothing of, or else null: an invitation's until it expires, or one someone asked for
-   * with an address at the email domains while Email domain still lets its domain in, too.
+   * with an address at the email domains while Email domain still lets its domain in, too. None works
+   * while single sign-on is the only way in.
    */
   async emailLinkFor(linkDigest: string): Promise<EmailLinkFor | null> {
     const link = await this.workingEmailLink(linkDigest);
@@ -2416,6 +2497,7 @@ export class Workspace extends DurableObject<Env> {
   /** The link whose secret has the digest `linkDigest`, while it works, as `emailLinkFor` says, with who sent it, if it's an invitation. */
   private async workingEmailLink(linkDigest: string): Promise<{ kind: EmailLinkKind; emailAddress: string; invitedBy: UserId | null } | null> {
     const [link, account] = await Promise.all([this.store.emailLinkFor(linkDigest, new Date().toISOString()), this.joinableAccount()]);
+    if (account?.ssoOnly) return null;
     if (link?.kind !== "email_domain") return link;
     const domain = domainOfEmailAddress(link.emailAddress);
     return account !== null && domain !== null && letsInEmailDomain(account, domain) ? link : null;
@@ -2501,6 +2583,7 @@ export class Workspace extends DurableObject<Env> {
       user: { id: sortableId(), name: administrator.name },
       administrator: true,
       guest: false,
+      issuer: null,
       lastActiveAt: Date.now(),
     };
     const account = { id: sortableId(), name: ACCOUNT_NAME, joinCode: newJoinCode() };
@@ -2530,6 +2613,8 @@ export class Workspace extends DurableObject<Env> {
       assistantPromptTemplate: null,
       huddles: null,
       sso: null,
+      ssoOnly: false,
+      ssoOnlyIssuer: null,
       outsideAi: false,
       deployedAddress: null,
       otherAddresses: [],
@@ -2704,7 +2789,7 @@ export class Workspace extends DurableObject<Env> {
   private async addMember(person: Omit<NewPerson, "id">, tokenDigest: string, client: Client): Promise<Me | NameRefusal | null> {
     if (await this.takesAgentsName(null, person.name)) return "agent's name";
     if (await this.hasBlockedWord(person.name)) return "blocked words";
-    const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name: person.name }, administrator: false, guest: false, lastActiveAt: Date.now() };
+    const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name: person.name }, administrator: false, guest: false, issuer: null, lastActiveAt: Date.now() };
     let welcomed: DirectRoom[];
     try {
       welcomed = await this.store.createMember({ ...person, id: session.user.id }, await this.welcomes(), session.id, tokenDigest, client, new Date(session.lastActiveAt).toISOString());
@@ -2750,10 +2835,11 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * Counts a password sign-in from `ip` against the limit before anything is checked, then finds whose
-   * password to check: "limited" past the limit, or else the active person `emailAddress` names, if it
-   * names someone with a password.
+   * password to check: "sso only" while single sign-on is the only way in, whoever asks, "limited" past
+   * the limit, or else the active person `emailAddress` names, if it names someone with a password.
    */
-  async beginSignIn(ip: string, emailAddress: string | null): Promise<"limited" | { userId: UserId; passwordDigest: string } | null> {
+  async beginSignIn(ip: string, emailAddress: string | null): Promise<"sso only" | "limited" | { userId: UserId; passwordDigest: string } | null> {
+    if (await this.signsInOnlyWithSso()) return "sso only";
     if (!this.signInAttempts.attempt(ip)) return "limited";
     return emailAddress === null ? null : this.store.passwordFor(emailAddress);
   }
@@ -2800,9 +2886,11 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * Signs in someone whose password checked out against `passwordDigest`, unless they've stopped being
-   * active since, or their password has been reset while it was checked.
+   * active since, their password has been reset while it was checked, or single sign-on has become the
+   * only way in.
    */
   async startSession(userId: UserId, passwordDigest: string, rehash: string | null, tokenDigest: string, client: Client): Promise<Me | null> {
+    if (await this.signsInOnlyWithSso()) return null;
     // On D1 a role change can overlap it, so it's remembered only if none did.
     const session = await this.sessions.keep(tokenDigest, () =>
       this.store.startSession(userId, passwordDigest, rehash, sortableId(), tokenDigest, client, new Date().toISOString()),
@@ -2814,9 +2902,10 @@ export class Workspace extends DurableObject<Env> {
    * Signs in the person a sign-in link names, with a session of its own, unless they're no longer
    * active, or are a guest while `guests` says guests can't stay signed in, or the session that showed
    * the link has ended, has ended the links it showed until then, is a guest's while that's so, or is
-   * neither theirs nor an active administrator's.
+   * neither theirs nor an active administrator's, or single sign-on is the only way in.
    */
   async transferSession({ userId, sessionId: shownBy, shownAt }: Transfer, tokenDigest: string, client: Client, guests: boolean): Promise<Me | null> {
+    if (await this.signsInOnlyWithSso()) return null;
     const ssoIssuer = await this.ssoIssuer();
     // On D1 a role change can overlap it, so it's remembered only if none did.
     const session = await this.sessions.keep(tokenDigest, () =>
@@ -2828,14 +2917,16 @@ export class Workspace extends DurableObject<Env> {
   /**
    * Adds someone who signs in with just a name, and the session their cookie's token opens, unless
    * the name is an agent's, which answers "agent's name", or it has a word Blocked words keeps out,
-   * which answers "blocked words". Everyone's workspace sockets hear of them.
+   * which answers "blocked words", or single sign-on is the only way in, which answers "sso only".
+   * Everyone's workspace sockets hear of them.
    */
-  async signInGuest(name: string, tokenDigest: string, client: Client): Promise<Me | NameRefusal> {
+  async signInGuest(name: string, tokenDigest: string, client: Client): Promise<Me | NameRefusal | "sso only"> {
     // One at a time, as joining is.
     return this.oneAtATime(async () => {
+      if (await this.signsInOnlyWithSso()) return "sso only";
       if (await this.takesAgentsName(null, name)) return "agent's name";
       if (await this.hasBlockedWord(name)) return "blocked words";
-      const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name }, administrator: false, guest: true, lastActiveAt: Date.now() };
+      const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name }, administrator: false, guest: true, issuer: null, lastActiveAt: Date.now() };
       await this.store.createGuest(session.user, session.id, tokenDigest, client, new Date(session.lastActiveAt).toISOString());
       this.sessions.remember(tokenDigest, session);
       await this.publishPerson(session.user.id);
@@ -2858,6 +2949,7 @@ export class Workspace extends DurableObject<Env> {
    * while joining with it is off, "refused" for someone linked who has been removed or banned,
    * "membership" for anyone but an administrator, or someone they invited, whom the provider doesn't let
    * in, "taken" when someone here has the email address someone new would have, which creates nothing,
+   * or "taken_only" while they can't sign in with a password instead, single sign-on being the only way in,
    * and "failed" once another provider, or none, has taken the place of the one they signed in with, or
    * the card lets in other people than it did (`signInOutdated`). Everyone's workspace sockets hear of
    * someone new.
@@ -2891,19 +2983,20 @@ export class Workspace extends DurableObject<Env> {
       const free = (name: string) => unlikeAgents(name) && !blocks(name);
       // "Member" is Ember's word, not theirs, so blocking it can't leave them nameless.
       const name = member.names.find(free) ?? namelessMember(unlikeAgents);
-      const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name }, administrator: false, guest: false, lastActiveAt: Date.now() };
+      const session: StoredSession = { id: sortableId(), user: { id: sortableId(), name }, administrator: false, guest: false, issuer, lastActiveAt: Date.now() };
       // An address the provider didn't verify is kept with the account there, but isn't theirs here, where
       // it would sign them in to a password reset, and keep its owner from joining with it. Someone here
       // with it still signs in with their password, as with one it verified.
       const unverified = !member.emailVerified && member.emailAddress !== null;
-      if (unverified && (await this.store.hasEmailAddress(member.emailAddress!))) return "taken";
+      const taken = account.ssoOnly ? "taken_only" : "taken";
+      if (unverified && (await this.store.hasEmailAddress(member.emailAddress!))) return taken;
       const person = { ...session.user, username: await this.firstFreeUsername(name, free), emailAddress: unverified ? null : member.emailAddress };
       let welcomed: DirectRoom[];
       try {
         const now = new Date(session.lastActiveAt).toISOString();
         welcomed = await this.store.createLinkedMember(person, linkedAccountOf(issuer, member), readAt, await this.welcomes(), session.id, tokenDigest, client, now, kept);
       } catch (error) {
-        if (member.emailAddress !== null && (await this.store.hasEmailAddress(member.emailAddress))) return "taken";
+        if (member.emailAddress !== null && (await this.store.hasEmailAddress(member.emailAddress))) return taken;
         throw error;
       }
       this.linkedSites.add(issuer);
@@ -3034,7 +3127,9 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * The person a session signs in, refreshing the session's last activity at most once an hour.
-   * Guests' sessions only count while `guests` says signing in with just a name is allowed.
+   * Guests' sessions only count while `guests` says signing in with just a name is allowed, and while
+   * single sign-on is the only way in, only the sessions its provider started do: turning it on ends the
+   * others, and this keeps out any started as it was, or while there was no provider.
    */
   async authenticate(credentials: Credentials): Promise<User | null> {
     return (await this.session(credentials))?.user ?? null;
@@ -3049,6 +3144,8 @@ export class Workspace extends DurableObject<Env> {
   private async session({ tokenDigest, client, guests }: Credentials): Promise<StoredSession | null> {
     const session = await this.sessions.get(tokenDigest, () => this.store.findSession(tokenDigest));
     if (!session || (session.guest && !guests)) return null;
+    const account = await this.joinableAccount();
+    if (account?.ssoOnly && session.issuer !== account.ssoOnlyIssuer) return null;
     const now = Date.now();
     if (now - session.lastActiveAt >= SESSION_IDLE_MS) return null;
     if (now - session.lastActiveAt >= SESSION_REFRESH_MS) {
@@ -3124,13 +3221,15 @@ export class Workspace extends DurableObject<Env> {
    * Emails a code to reset their password, the one `code` holds, to whoever has exactly the email address
    * `emailAddress`, as sign-in matches it, while they're active and have a password, from the workspace's
    * From address. Asks from `ip` count against the network's limit while they're `limited`, as they are
-   * while Ember lacks Turnstile's keys. It answers "asked" before anything is emailed, and whether or not
+   * while Ember lacks Turnstile's keys. While single sign-on is the only way in, it answers "sso only"
+   * to everyone, and emails nothing. It answers "asked" before anything is emailed, and whether or not
    * anyone has the address, so that neither the answer nor how soon it comes says who has an account:
    * looking for them changes what's stored either way (`passwordToReset`), and the code is emailed
    * afterwards, one at a time with the others asked for (`emailResetCode`).
    */
   async askForPasswordReset(ip: string, emailAddress: string, code: NewResetCode, limited: boolean): Promise<PasswordResetAsk> {
     const account = await this.joinableAccount();
+    if (account?.ssoOnly) return "sso only";
     const sending = account && (await this.emailSender(account));
     if (!account || !sending) return "unsendable";
     if (limited && !this.passwordResetAsks.attempt(ip)) return "limited";
@@ -3174,11 +3273,13 @@ export class Workspace extends DurableObject<Env> {
   /**
    * Counts a try of a code to reset a password from `ip` against sign-in's limit, then against the code
    * that works for exactly `emailAddress`, if one does, all before the Worker hashes the new password:
-   * "limited" past sign-in's limit, "right" if `codeDigest` is the code's digest, and else "wrong", the
+   * "sso only" while single sign-on is the only way in, "limited" past sign-in's limit, "right" if
+   * `codeDigest` is the code's digest, and else "wrong", the
    * same whether nobody has the address, no code works for them, or it's been tried as often as it can
    * be.
    */
-  async beginPasswordReset(ip: string, emailAddress: string, codeDigest: string): Promise<"limited" | "right" | "wrong"> {
+  async beginPasswordReset(ip: string, emailAddress: string, codeDigest: string): Promise<"sso only" | "limited" | "right" | "wrong"> {
+    if (await this.signsInOnlyWithSso()) return "sso only";
     if (!this.signInAttempts.attempt(ip)) return "limited";
     const kept = await this.store.tryPasswordReset(emailAddress, new Date().toISOString());
     return kept !== null && (await isToken(codeDigest, kept)) ? "right" : "wrong";
@@ -3826,7 +3927,7 @@ export class Workspace extends DurableObject<Env> {
     if (!person || (person.keptFor === "admin-dms" && !administrator)) return "not found";
     const agent = person.agent ? await this.store.agentProfile(userId) : null;
     if (administrator) {
-      const transferable = person.status === "active" && person.role !== "bot";
+      const transferable = person.status === "active" && person.role !== "bot" && !(await this.signsInOnlyWithSso());
       return { person, transfer: transferable ? { userId: person.id, sessionId: session.id, shownAt: Date.now() } : null, agent };
     }
     const { emailAddress, ...listed } = person;
@@ -4491,7 +4592,8 @@ export class Workspace extends DurableObject<Env> {
    * unless it's an active bot's own key: a webhook's, which opens one room, doesn't list them.
    */
   async botRooms(botId: UserId, token: string): Promise<BotRoomListed[] | null> {
-    const found = await this.store.activeBotKey(botId, "");
+    const account = await this.joinableAccount();
+    const found = await this.store.activeBotKey(botId, "", account?.ssoOnly ? account.ssoOnlyIssuer : null);
     if (!found || !(await this.isOwnBotKey(token, found))) return null;
     return this.agentStore.botRooms(botId);
   }
@@ -5502,7 +5604,7 @@ export class Workspace extends DurableObject<Env> {
     ]);
     const shown = agents && (agents.limit > 0 || agents.agents.length > 0) ? { agents } : {};
     return {
-      transfer: { userId: person.id, sessionId: session.id, shownAt: Date.now() },
+      transfer: account?.ssoOnly ? null : { userId: person.id, sessionId: session.id, shownAt: Date.now() },
       profile: { name, username, emailAddress, bio, avatarUrl, avatar: avatar !== null, password, assistant: yourAssistantOf(account, person.picks), apps, outsideAi, ...shown },
     };
   }
@@ -6022,7 +6124,8 @@ export class Workspace extends DurableObject<Env> {
   async botInRoom(botId: UserId, token: string, roomId: RoomId): Promise<BotKeyAccess | "not found" | null> {
     // Before anything is read, as `roomAccess` takes it.
     const authorizedAt = Date.now();
-    const [found, account] = await Promise.all([this.store.activeBotKey(botId, roomId), this.joinableAccount()]);
+    const account = await this.joinableAccount();
+    const found = await this.store.activeBotKey(botId, roomId, account?.ssoOnly ? account.ssoOnlyIssuer : null);
     if (!found || !((await this.isOwnBotKey(token, found)) || (await this.isWebhookToken(token, roomId, found)))) return null;
     return found.member ? { bot: found.bot, authorizedAt, customDomain: account?.customDomain ?? null, takesClicks: found.webhook !== null } : "not found";
   }

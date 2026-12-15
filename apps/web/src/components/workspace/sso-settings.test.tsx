@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SSO_FORBIDDEN, type SsoSettings } from "@ember/protocol/sso";
 import { ApiError } from "@/lib/api";
-import { CONFIRM_FORGET_SSO, SingleSignOnSettings } from "./sso-settings";
+import { CONFIRM_FORGET_SSO, CONFIRM_SSO_ONLY, SingleSignOnSettings } from "./sso-settings";
 
 const SAVED: SsoSettings = {
   source: "saved",
@@ -23,14 +23,15 @@ function serve(forgotten: () => Response | Promise<Response> = () => Response.js
   });
 }
 
-function showCard({ sso = null as SsoSettings | null, checked = false, setAside = null as string | null } = {}) {
-  const callbacks = { onCheckedChange: vi.fn(), onSetUp: vi.fn(), onForgotten: vi.fn(), onFailed: vi.fn() };
-  render(<SingleSignOnSettings sso={sso} checked={checked} setAside={setAside} {...callbacks} />);
+function showCard({ sso = null as SsoSettings | null, checked = false, setAside = null as string | null, only = false } = {}) {
+  const callbacks = { onCheckedChange: vi.fn(), onSetUp: vi.fn(), onForgotten: vi.fn(), onOnly: vi.fn(), onFailed: vi.fn() };
+  render(<SingleSignOnSettings sso={sso} checked={checked} setAside={setAside} only={only} {...callbacks} />);
   return { ...callbacks, user: userEvent.setup() };
 }
 
 const card = () => screen.getByRole("region", { name: "Single sign-on" });
 const ssoSwitch = () => within(card()).getByRole("switch", { name: "Single sign-on" });
+const onlySwitch = () => within(card()).getByRole("switch", { name: "Single sign-on only" });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -59,9 +60,41 @@ describe("Single sign-on", () => {
     expect(onSetUp).toHaveBeenCalledWith();
   });
 
-  it("offers no other switch while it's on, as single sign-on is never the only way in", () => {
-    showCard({ sso: SAVED, checked: true });
-    expect(within(card()).getAllByRole("switch")).toHaveLength(1);
+  it("offers to make it the only way in once a provider is set up, saying who can turn that off", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { user, onOnly } = showCard({ sso: SAVED, checked: true });
+    expect(onlySwitch()).not.toBeChecked();
+    expect(onlySwitch()).toHaveAccessibleDescription(/only your deployment can turn this off again\.$/);
+    await user.click(onlySwitch());
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(CONFIRM_SSO_ONLY);
+    expect(onOnly).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await user.click(onlySwitch());
+    expect(onOnly).toHaveBeenCalledOnce();
+    // It waits for the answer, and goes back if it's refused.
+    expect(onlySwitch()).toBeChecked();
+    expect(onlySwitch()).toBeDisabled();
+    act(() => (onOnly.mock.calls[0]![0] as () => void)());
+    expect(onlySwitch()).not.toBeChecked();
+    expect(onlySwitch()).toBeEnabled();
+  });
+
+  it("offers no turning it off, nor removing the provider, while it's the only way in", () => {
+    showCard({ sso: SAVED, checked: true, only: true });
+    expect(onlySwitch()).toBeChecked();
+    expect(onlySwitch()).toBeDisabled();
+    expect(onlySwitch()).toHaveAccessibleDescription(/To turn this off, set the SSO_ONLY secret to off where Spark is deployed\.$/);
+    expect(within(card()).getByRole("button", { name: "Change settings" })).toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(ssoSwitch()).toBeEnabled();
+  });
+
+  it("doesn't offer to make it the only way in before a provider is set up, or while Open sets it aside", () => {
+    for (const shown of [{}, { sso: SAVED, setAside: "Set aside while Open lets anyone join." }]) {
+      showCard(shown);
+      expect(within(card()).getAllByRole("switch")).toHaveLength(1);
+      cleanup();
+    }
   });
 
   it("says nobody can sign in with it while it's on without a provider", () => {

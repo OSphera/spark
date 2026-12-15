@@ -76,6 +76,11 @@ export interface Env {
   /** That app's client secret, which never leaves the Worker and the Workspace. */
   SSO_CLIENT_SECRET?: string;
   /**
+   * "off" turns Single sign-on only off, so that every other way in works again: the way back when nobody
+   * can sign in with the provider. Nothing else turns it off, and no value turns it on.
+   */
+  SSO_ONLY?: string;
+  /**
    * The site key of a Cloudflare Turnstile widget, whose check the open sign-up form shows, and the forms
    * that ask Ember to email a link to join or a code to reset a password, to check that whoever fills
    * them in is a person (turnstile.ts). With the secret key below, it takes the place of the keys an
