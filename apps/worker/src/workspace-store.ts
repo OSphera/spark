@@ -3061,18 +3061,24 @@ const ACTIVE_BOT = `SELECT ${DIRECTORY_COLUMNS}, users.bot_token, webhooks.url A
   WHERE users.id = ? AND users.status = ${ACTIVE} AND users.role = ${BOT} AND users.id <> '${ASSISTANT_ID}' AND ${NOT_AN_AGENT}`;
 
 /**
- * Whether the single sign-on provider, the only way in `owners` has, no longer vouches for them: it
- * refused their account's refresh token, or went a day without answering for it, so the token is gone
- * while since when it failed stays, until they sign in with it again. Someone with a password has that.
+ * Whether the single sign-on provider no longer vouches for `owners`: it refused their account's refresh
+ * token, or went a day without answering for it, so the token is gone while since when it failed stays,
+ * until they sign in with it again.
  */
-const REFUSED_ELSEWHERE = `coalesce(owners.password_digest, '') = '' AND EXISTS (SELECT 1 FROM identities
+const REFUSED_ELSEWHERE = `EXISTS (SELECT 1 FROM identities
       WHERE identities.user_id = owners.id AND identities.refresh_token IS NULL AND identities.refresh_failing_since IS NOT NULL)`;
+
+/** Whether `owners` have a password to sign in with, which people without one keep as none or blank. */
+const SIGNS_IN_WITH_PASSWORD = `coalesce(owners.password_digest, '') <> ''`;
+
+/** Whether the keys of the agents `owners` made wait: while the provider refuses them, unless they have a password, another way in. The one place that says so. */
+const HELD_ELSEWHERE = `(${REFUSED_ELSEWHERE} AND NOT ${SIGNS_IN_WITH_PASSWORD})`;
 
 /**
  * Active bot ?2's token, with whether it's in room ?1, and its webhook's URL and when that was saved, if
  * it has one. A personal agent's is the digest of its token, with when it was last used, and it's found
  * only while the person whose it is is active too, so that one suspended for their membership's lapsing
- * answers for nothing meanwhile, and isn't refused by the single sign-on provider (`REFUSED_ELSEWHERE`).
+ * answers for nothing meanwhile, and isn't held by the single sign-on provider's refusal (`HELD_ELSEWHERE`).
  */
 const ACTIVE_BOT_KEY = `SELECT users.id, users.name, users.bot_token, users.owner_id, users.bot_key_digest, users.bot_key_used_at,
     webhooks.url AS webhook_url, webhooks.updated_at AS webhook_saved_at,
@@ -3080,7 +3086,7 @@ const ACTIVE_BOT_KEY = `SELECT users.id, users.name, users.bot_token, users.owne
   FROM users LEFT JOIN webhooks ON webhooks.user_id = users.id
   WHERE users.id = ?2 AND users.status = ${ACTIVE} AND users.role = ${BOT}
     AND (users.owner_id IS NULL OR EXISTS (SELECT 1 FROM users AS owners WHERE owners.id = users.owner_id AND owners.status = ${ACTIVE}
-      AND NOT (${REFUSED_ELSEWHERE})))`;
+      AND NOT ${HELD_ELSEWHERE}))`;
 
 /** The rooms a bot is in but its DMs, by name, with whether each is open. */
 const BOT_ROOMS = `SELECT rooms.id, rooms.name, rooms.kind FROM memberships JOIN rooms ON rooms.id = memberships.room_id
@@ -4233,7 +4239,7 @@ export class WorkspaceStore {
    * with `subject`: the token it gave in its place, sealed, or `asked` again, to ask with at `dueAt`, with
    * since when it hasn't answered, `failingSince`, if it hasn't, or neither, once there's no asking with it:
    * with since when the provider has refused the account, `refusedSince`, if it has, which holds its
-   * person's agents' keys (`REFUSED_ELSEWHERE`). Unless a sign-in has kept another since, which stays.
+   * person's agents' keys (`HELD_ELSEWHERE`). Unless a sign-in has kept another since, which stays.
    * Whether it kept it.
    */
   async settleRefresh(issuer: string, subject: string, asked: string, next: { sealedToken: string; dueAt: number; failingSince?: number } | { refusedSince: number } | null): Promise<boolean> {
