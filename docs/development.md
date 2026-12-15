@@ -111,7 +111,11 @@ Realtime SFU (`e2e/tests/workspace-settings/fake-sfu.ts`) passes what each brows
 to the others through a page of its own, so a huddle there is heard and seen for real, each camera
 in whichever of its sizes the room asks for. It answers for Cloudflare's TURN service too, with
 servers at an address where nothing listens, so the spec sees which servers each tab's connections
-go by, and nothing is relayed.
+go by, and nothing is relayed. The captions spec beside it (`huddle-captions.spec.ts`) starts its own
+browser, whose microphone is a recording of a computer's voice saying one sentence (`spoken.wav`), and
+has the speech model the build fetched caption it, for real: the build fetches the model the first
+time, about 60 MB, into `apps/web/.captions`, and `SPARK_CAPTIONS=off` builds without captions, and
+so without that spec passing.
 
 The features suite (`e2e/tests/features/`) has a spec per area of the app. Each test gets rooms of
 its own, and `members.signIn` opens a browser per person, so tests can chat, react and watch

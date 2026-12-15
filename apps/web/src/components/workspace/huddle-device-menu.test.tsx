@@ -14,6 +14,7 @@ const huddle = (changes: Partial<JoinedHuddle> = {}): JoinedHuddle => ({
   muted: false,
   sticker: null,
   unstable: false,
+  captioning: "off",
   microphone: true,
   microphoneId: "mic-1",
   speakerId: "",
@@ -51,7 +52,7 @@ function browserLists(devices: MediaDeviceInfo[], choosesSpeaker = true) {
 
 /** One of a huddle's two menus, shut, with what the huddle's controls were asked. */
 function renderMenu(Menu: typeof MicrophoneMenu, joined: JoinedHuddle = huddle()) {
-  const controls = { leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(), setSticker: vi.fn(), react: vi.fn() };
+  const controls = { leave: vi.fn(), setMuted: vi.fn(), setCamera: vi.fn(), setScreen: vi.fn(), setOpen: vi.fn(), setThread: vi.fn(), setDevice: vi.fn(), setCameraSize: vi.fn(), switchCamera: vi.fn(), invite: vi.fn(), setSticker: vi.fn(), react: vi.fn(), setCaptions: vi.fn() };
   act(() => showHuddle(joined, controls));
   const user = userEvent.setup();
   const view = render(<Menu huddle={joined} className="" />);

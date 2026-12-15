@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { HuddlePerson } from "@ember/protocol/huddles";
-import { isSpeaking, joinedHuddle, shownReactions, watchHuddle, watchReactions, watchSpeaking } from "@/lib/huddle-store";
+import { isSpeaking, joinedHuddle, shownCaptions, shownReactions, watchCaptions, watchHuddle, watchReactions, watchSpeaking } from "@/lib/huddle-store";
 
 /** The huddle this tab is in, as it changes, or null while it's in none. */
 export const useHuddle = () => useSyncExternalStore(watchHuddle, joinedHuddle);
@@ -10,3 +10,6 @@ export const useIsSpeaking = ({ user, muted }: HuddlePerson) => useSyncExternalS
 
 /** The reactions that show in the huddle this tab is in, as they come and go. */
 export const useReactions = () => useSyncExternalStore(watchReactions, shownReactions);
+
+/** The captions that show in the huddle this tab is in, as they come, change and go, and how far along its own are while they load. */
+export const useCaptions = () => useSyncExternalStore(watchCaptions, shownCaptions);

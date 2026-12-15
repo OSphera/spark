@@ -1,0 +1,100 @@
+import path from "node:path";
+import type { Me, WorkspaceSettings } from "@ember/protocol";
+import type { APIRequestContext, Page } from "@playwright/test";
+import { administratorSession, cookieHeader, expect, newAddress, SAME_ORIGIN, signInAsAdministrator, test, useOwnAddress, type TestRoom } from "../../fixtures";
+import { settingsBrowser, SFU_APP } from "../../projects/workspace-settings";
+import { startFakeSfu, type FakeSfu } from "./fake-sfu";
+
+// A huddle's captions, on the second test server, in a browser whose microphone is a recording of
+// someone speaking, spoken.wav, over and over, with two seconds of quiet between: "On Tuesday, Margaret
+// moved the budget meeting to the middle of October." Ada's own tab reads it, with the speech model the
+// build fetched, and Grace reads the words. The recording is a computer's voice, made for the caption
+// check page that tried the model on people's computers before Ember had captions.
+
+test.use({ launchOptions: settingsBrowser(`--use-file-for-fake-audio-capture=${path.resolve(import.meta.dirname, "spoken.wav")}`) });
+
+let sfu: FakeSfu;
+let relay: Page;
+test.beforeAll(async ({ browser }) => {
+  relay = await browser.newPage();
+  sfu = await startFakeSfu(relay);
+});
+test.afterAll(async () => {
+  await relay.close();
+  await sfu.close();
+});
+test.afterEach(async ({ request }) => {
+  const forgotten = await request.delete("/api/account/huddles", { headers: await asAdministrator(request) });
+  expect(forgotten.status(), await forgotten.text()).toBe(200);
+});
+
+const asAdministrator = async (request: APIRequestContext) => ({ Cookie: cookieHeader(await administratorSession(request)), ...SAME_ORIGIN });
+
+/** The huddle `page` is in, opened over the page. */
+const huddleOpened = (page: Page, room: TestRoom) => page.getByRole("region", { name: `Huddle in ${room.name}` }).and(page.locator("#huddle"));
+
+test("someone in a huddle has their own computer caption what they say, which the other reads under the people in it, and sees on their tile, until they stop", async ({ page, browser, baseURL, request }) => {
+  // The speech model loads, and reads a few seconds of speech at the pace it's said.
+  test.slow();
+  const headers = await asAdministrator(request);
+  const saved = await request.put("/api/account/huddles", { data: SFU_APP, headers });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const created = await request.post("/api/rooms", { data: { kind: "open", name: `Captions ${crypto.randomUUID().slice(0, 8)}` }, headers });
+  expect(created.status(), await created.text()).toBe(201);
+  const { room } = (await created.json()) as { room: TestRoom };
+  const ada = (await administratorSession(request)).user.name;
+  /** What the policy keeps a page from, which it tells the console. */
+  const refused: string[] = [];
+  page.on("console", (message) => void (/Content Security Policy/i.test(message.text()) && refused.push(message.text())));
+
+  // Ada starts the room's huddle, and Grace, who joins Ember with the join link, joins it.
+  await useOwnAddress(page);
+  await page.goto(`/rooms/${room.id}`);
+  await signInAsAdministrator(page);
+  await page.getByRole("button", { name: "Start huddle", exact: true }).click();
+  await page.getByRole("dialog", { name: `Start a huddle in ${room.name}` }).getByRole("button", { name: "Start Huddle" }).click();
+  const adasHuddle = huddleOpened(page, room);
+  const { joinCode } = (await (await request.get("/api/account", { headers })).json()) as WorkspaceSettings;
+  const context = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+  const joined = await context.request.post(`/api/join/${joinCode}`, {
+    data: { name: `Grace ${crypto.randomUUID().slice(0, 8)}`, emailAddress: `${crypto.randomUUID()}@example.com`, password: "compiler error" },
+    headers: { "CF-Connecting-IP": newAddress(), ...SAME_ORIGIN },
+  });
+  expect(joined.status(), await joined.text()).toBe(201);
+  const her = ((await joined.json()) as { user: Me }).user;
+  const grace = await context.newPage();
+  await useOwnAddress(grace);
+  await grace.goto(`/rooms/${room.id}/huddle`);
+  await grace.getByRole("dialog", { name: `Join the huddle in ${room.name}` }).getByRole("button", { name: "Join Huddle" }).click();
+  const gracesHuddle = huddleOpened(grace, room);
+  await expect(gracesHuddle).toContainText("2 people");
+  const adasTile = (huddle: typeof adasHuddle) => huddle.getByRole("list", { name: "In the huddle" }).getByRole("listitem").filter({ hasText: ada });
+  const captionsIn = (huddle: typeof adasHuddle) => huddle.getByRole("list", { name: "Captions" }).getByRole("listitem");
+
+  // Nobody is captioned until they ask to be.
+  await expect(captionsIn(gracesHuddle)).toHaveCount(0);
+  await expect(adasTile(gracesHuddle).getByLabel("Captioned")).toHaveCount(0);
+
+  // Ada turns her captions on. The model comes from Ember itself, and once it has, her tile says she's captioned, on Grace's page as on hers.
+  const captionModel = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/decoder_model_merged_quantized.onnx"));
+  await adasHuddle.getByRole("button", { name: "Caption what I say" }).click();
+  expect(new URL((await captionModel).url()).origin).toBe(new URL(page.url()).origin);
+  await expect(adasHuddle.getByRole("button", { name: "Stop captioning what I say" })).toHaveAttribute("aria-pressed", "true");
+  await expect(adasTile(gracesHuddle).getByLabel("Captioned")).toBeVisible({ timeout: 60_000 });
+  await expect(adasTile(adasHuddle).getByLabel("Captioned")).toBeVisible();
+
+  // Grace reads what Ada says, by her name, and Ada reads it as her own.
+  await expect(captionsIn(gracesHuddle).filter({ hasText: /budget meeting/i })).toContainText(`${ada}:`, { timeout: 60_000 });
+  await expect(captionsIn(adasHuddle).filter({ hasText: /budget meeting/i }).first()).toContainText("You:", { timeout: 30_000 });
+  // Grace, whose microphone hears the same recording, isn't captioned: she hasn't asked to be.
+  await expect(captionsIn(adasHuddle).filter({ hasText: her.name })).toHaveCount(0);
+  // The model ran under the page's policy, which refused it nothing.
+  expect(refused).toEqual([]);
+
+  // Ada stops, which takes the mark from her tile, and her words from under the people.
+  await adasHuddle.getByRole("button", { name: "Stop captioning what I say" }).click();
+  await expect(adasTile(gracesHuddle).getByLabel("Captioned")).toHaveCount(0);
+  await expect(captionsIn(gracesHuddle)).toHaveCount(0);
+  await expect(adasHuddle.getByRole("button", { name: "Caption what I say" })).toHaveAttribute("aria-pressed", "false");
+  await context.close();
+});

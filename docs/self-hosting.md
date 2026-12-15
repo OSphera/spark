@@ -669,6 +669,39 @@ sticker and each reaction as it shows: "Sam Rivera: Hand raised", "Sam Rivera re
 Neither makes a sound or is kept anywhere, the huddle's bar shows no more of them than your own
 sticker on its button, and the room passes on twenty reactions from one tab in ten seconds at most.
 
+Captions, the CC button after React, has your own computer write down what you say, for everyone in
+the huddle to read. Each person turns on their own: a speech model runs in your browser, on your
+microphone alone, and only the words it makes leave your computer, by the huddle's own connection
+to the room, which passes them to the others and keeps none. So nobody's voice goes anywhere it
+didn't go already, and nothing is sent to a transcription service. Your tile shows CC beside your
+name for as long as you're captioned, on everyone's screen. What you say shows under the people in
+the huddle, by your name, for six seconds, three lines at most: while you speak, the words so far,
+which change as the model hears more of the phrase, and once you pause, the whole phrase. Nobody
+who joins later sees what was said before, and there's no transcript afterwards. The captions are
+English only, and they're a small model's, so they get words wrong, more often with several people
+talking or with unusual names.
+
+The first time you turn captions on, your browser downloads the model from Ember itself, about 35
+MB, which the huddle counts off, and keeps it as it keeps any file, so they start sooner after
+that. Captioning took about half of one processor core while someone spoke, on the fast laptop it
+was measured on. A
+computer that can't keep up with reading a phrase while it's said shows each phrase after its pause
+instead, and one that can't keep up with that turns your captions off and tells you so. There's no
+other way to be captioned yet: a server that would caption whoever's computer can't is planned, and
+not built, since it would send their voice out of the huddle, which is a different promise from this
+one. A phone has captions in More's menu. The button is there only in a browser that can run the
+model: one with WebAssembly, workers and an audio worklet.
+
+The model is Moonshine's tiny one (Useful Sensors, MIT license), run by transformers.js (Apache
+2.0) on ONNX Runtime Web (MIT). They aren't in Ember's repository: `pnpm build` fetches them the first
+time, about 60 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its
+SHA-256 (`apps/web/caption-files.ts`), and puts them under `/captions/` in the built app, so your
+Ember serves them and browsers ask nobody else. A build that can't fetch them says so and leaves
+captions out, and so does one with `SPARK_CAPTIONS=off` in its environment. If you keep a wrangler
+config of your own, add `"!/captions/*"` to its `run_worker_first`, as `wrangler.jsonc` has it, so
+the files are served without the Worker; without it they're still served, through it. The room
+passes on sixty captions from one tab in ten seconds at most.
+
 A sound plays as someone joins the huddle, yourself included, and another as someone leaves it. While
 you're the only one in it, quiet music plays on a loop, as Slack's does, from five seconds after you
 find yourself alone until someone joins you. The two sounds, and an invitation's ring, were written
@@ -928,7 +961,9 @@ What a self-hoster should know, beyond keeping the setup password and link to th
   every R2 bucket included, so trim it, as [The build's token](#the-builds-token) says.
 - Every answer carries a `Content-Security-Policy` beside Rails' headers: scripts only from your
   Worker and from Cloudflare Web Analytics' beacon, images from any HTTPS site, since link previews
-  show their page's image, and no page of Ember's in a frame elsewhere. Cloudflare adds the beacon to
+  show their page's image, and no page of Ember's in a frame elsewhere. The app's own page also lets
+  its scripts compile WebAssembly (`'wasm-unsafe-eval'`), which a huddle's captions run their speech
+  model as, from files your Worker serves: it lets in no script from anywhere else. Cloudflare adds the beacon to
   Ember's pages when Ember has a custom domain in a zone with
   [Web Analytics](https://developers.cloudflare.com/web-analytics/) on, and it measures how fast pages
   load and respond for the people who open them. When the policy gets in the way of something in a browser, the

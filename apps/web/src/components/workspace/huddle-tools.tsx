@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import type { Room, UserId } from "@ember/protocol";
-import { Emoji, MessageText, Microphone, MicrophoneMute, ModernTv, MoreVert, RotateCameraRight, UserPlus, VideoCamera, VideoCameraOff, WifiWarning } from "@/components/icons/iconoir";
+import { ClosedCaptionsTag, Emoji, MessageText, Microphone, MicrophoneMute, ModernTv, MoreVert, RotateCameraRight, UserPlus, VideoCamera, VideoCameraOff, WifiWarning } from "@/components/icons/iconoir";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { useCamerasAllowed, useScreensAllowed } from "@/hooks/use-account";
 import { useNameOf } from "@/hooks/use-directory";
 import { roomName } from "@/lib/directs";
+import { canCaption } from "@/lib/huddle-captions";
 import { listDevices, sharesScreens, watchDevices } from "@/lib/huddle-devices";
 import { huddlePlace } from "@/lib/huddle-people";
 import { STICKERS } from "@/lib/huddle-stickers";
-import { leaveHuddle, muteHuddle, shareHuddleScreen, showHuddleCamera, showHuddleSticker, switchHuddleCamera, type JoinedHuddle } from "@/lib/huddle-store";
+import { captionHuddle, leaveHuddle, muteHuddle, shareHuddleScreen, showHuddleCamera, showHuddleSticker, switchHuddleCamera, type JoinedHuddle } from "@/lib/huddle-store";
 import { muteShortcut } from "@/lib/keyboard";
 import { cn } from "@/lib/utils";
 import { CameraMenu, MicrophoneMenu } from "./huddle-device-menu";
@@ -199,6 +200,28 @@ export function ReactTool() {
   );
 }
 
+/** Whether a huddle offers its tab's person captions of what they say: where the tab can make them, and has a microphone to hear, or makes them still. */
+export const offersCaptions = (huddle: JoinedHuddle) => canCaption() && (huddle.microphone || huddle.captioning !== "off");
+
+/** What turning a huddle's captions on or off is called, as they stand. */
+export const captionsLabel = (huddle: JoinedHuddle) => (huddle.captioning === "off" ? "Caption what I say" : "Stop captioning what I say");
+
+/**
+ * Captions what the tab's person says, for everyone in the huddle to read, or stops: after React, and
+ * filled in ink while it does, or while the speech model that does it loads. Their own computer makes
+ * the captions, so it's there only where the tab can (`canCaption`). A phone has it in More's menu.
+ */
+export function CaptionsTool({ huddle }: { huddle: JoinedHuddle }) {
+  if (!offersCaptions(huddle)) return null;
+  const on = huddle.captioning !== "off";
+  const label = captionsLabel(huddle);
+  return (
+    <button type="button" title={label} aria-label={label} aria-pressed={on} onClick={() => captionHuddle(!on)} className={cn(TOOL, on ? TOOL_ON : TOOL_OFF, "max-md:hidden")}>
+      <ClosedCaptionsTag />
+    </button>
+  );
+}
+
 /**
  * Shows the huddle's thread beside the people in it, or closes it, and is filled in ink while it shows:
  * after React and before More, where Slack's is. The huddle opened has it where it has room for the
@@ -225,6 +248,7 @@ export function InviteTool({ onInvite }: { onInvite: OpenFrom }) {
 }
 
 interface MoreProps {
+  huddle: JoinedHuddle;
   /** Opens the huddle's reactions and stickers, as React does. */
   onReact: OpenFrom;
   /** Opens Invite people, while the huddle's room is among this person's. */
@@ -233,17 +257,18 @@ interface MoreProps {
 
 /**
  * More, last of the huddle's buttons on a phone, where Slack's is, whose menu has what a phone has no
- * room to give a button: Invite people, and under 360px wide, React. Without Invite people it's there
- * only for React. What's chosen opens once the menu has closed, when the menu has let go of the page
+ * room to give a button: Invite people, captions, where the tab can make them, and under 360px wide,
+ * React. With neither of the first two it's there only for React. What's chosen opens once the menu has closed, when the menu has let go of the page
  * and of the focus, which what opens takes in place of the button.
  */
-export function MoreTool({ onReact, onInvite }: MoreProps) {
+export function MoreTool({ huddle, onReact, onInvite }: MoreProps) {
+  const captions = offersCaptions(huddle);
   const button = useRef<HTMLButtonElement>(null);
   /** What was chosen from the menu, to open once it has closed. */
   const chosen = useRef<OpenFrom | null>(null);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger ref={button} title="More" aria-label="More" className={cn(TOOL, TOOL_OFF, "md:hidden", !onInvite && "min-[360px]:hidden")}>
+      <DropdownMenuTrigger ref={button} title="More" aria-label="More" className={cn(TOOL, TOOL_OFF, "md:hidden", !onInvite && !captions && "min-[360px]:hidden")}>
         <MoreVert />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -266,6 +291,12 @@ export function MoreTool({ onReact, onInvite }: MoreProps) {
           <DropdownMenuItem onSelect={() => void (chosen.current = onInvite)}>
             <UserPlus />
             Invite people
+          </DropdownMenuItem>
+        )}
+        {captions && (
+          <DropdownMenuItem onSelect={() => captionHuddle(huddle.captioning === "off")}>
+            <ClosedCaptionsTag />
+            {captionsLabel(huddle)}
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

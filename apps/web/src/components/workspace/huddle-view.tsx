@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Me, Room, User, UserId } from "@ember/protocol";
 import type { HuddlePerson } from "@ember/protocol/huddles";
-import { Collapse, Headset, MicrophoneMute, NavArrowDown, WifiWarning } from "@/components/icons/iconoir";
+import { ClosedCaptionsTag, Collapse, Headset, MicrophoneMute, NavArrowDown, WifiWarning } from "@/components/icons/iconoir";
 import { useHuddleVideo } from "@/hooks/use-account";
 import { useNameOf } from "@/hooks/use-directory";
 import { useIsSpeaking } from "@/hooks/use-huddle";
@@ -11,6 +11,7 @@ import { STICKERS } from "@/lib/huddle-stickers";
 import { OPEN_HUDDLE, openHuddle, showHuddleSticker, showHuddleThread, takeCamerasIn, type JoinedHuddle } from "@/lib/huddle-store";
 import { cameraSizeFor, SCREEN_SHAPE, stageLayout, TILE_GAP, tilesLayout } from "@/lib/huddle-tiles";
 import { cn } from "@/lib/utils";
+import { HuddleCaptions } from "./huddle-captions";
 import { HuddleInviteDialog } from "./huddle-invite-dialog";
 import { HuddlePicture } from "./huddle-picture";
 import { HuddleReactions } from "./huddle-reactions";
@@ -18,6 +19,7 @@ import { RisingReactions } from "./huddle-rising";
 import { HuddleThread } from "./huddle-thread";
 import {
   CameraTool,
+  CaptionsTool,
   InviteTool,
   isUnstable,
   LeaveButton,
@@ -118,6 +120,7 @@ function Tile({ person, name, you, picture, className }: TileProps) {
       <span className={CAPTION}>
         {person.unstable && <WifiWarning aria-label="Unstable connection" className="size-3.5 shrink-0 text-caution" />}
         {person.muted && <MicrophoneMute aria-label="Muted" className="size-3.5 shrink-0 text-muted-foreground" />}
+        {person.captioned && <ClosedCaptionsTag aria-label="Captioned" className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className="truncate">
           {name}
           {you && " (you)"}
@@ -270,7 +273,9 @@ interface Props {
  * Raise hand, with an arrow that opens the stickers there are, and React, which opens the reactions
  * and the stickers over the buttons: a phone has only React, and one under 360px wide has it in
  * More's menu. A reaction rises over the people in the huddle, from the base of where they are, as
- * Slack's do. From 1180px wide the huddle's thread shows beside the people in it, as in Slack's
+ * Slack's do. Captions, after React, has the tab caption what its person says, on their own computer,
+ * and whatever anyone's tab captions shows under the people in the huddle for a few seconds, for
+ * everyone, whose tile says that they're captioned. From 1180px wide the huddle's thread shows beside the people in it, as in Slack's
  * huddle window, once the room has said which message is the huddle's, until its person closes it:
  * Thread, after React, shows it again.
  */
@@ -387,6 +392,7 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
           </div>
           {/* Last, so over the people and a screen they share. */}
           <RisingReactions huddle={huddle} />
+          <HuddleCaptions huddle={huddle} />
         </div>
         {/* A thread is its message's, so another huddle's is another thread. */}
         {room && threadId !== undefined && huddle.thread && <HuddleThread key={threadId} room={room} me={me} messageId={threadId} autoFocus={threadAsked} onClose={closeThread} />}
@@ -407,8 +413,9 @@ export function HuddleView({ huddle, room, me, onFailed }: Props) {
               <ScreenTool huddle={huddle} />
               <RaiseHandTool huddle={huddle} stickers />
               <ReactTool />
+              <CaptionsTool huddle={huddle} />
               {room && threadId !== undefined && <ThreadTool ref={threadTool} shown={huddle.thread} onShow={showThread} />}
-              <MoreTool onReact={react} onInvite={room ? setInviteOpener : undefined} />
+              <MoreTool huddle={huddle} onReact={react} onInvite={room ? setInviteOpener : undefined} />
             </div>
           )}
         </HuddleReactions>

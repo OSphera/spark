@@ -1,5 +1,6 @@
 import type { RoomId, User, UserId } from "@ember/protocol";
 import { ALL_HUDDLE_SOUNDS, DEFAULT_HUDDLE_VIDEO, type CameraSizeName, type HuddlePerson, type HuddleSounds, type HuddleSticker, type HuddleVideoQuality } from "@ember/protocol/huddles";
+import { NO_CAPTIONS, type HuddleCaptioning, type ShownCaptions } from "./huddle-captions";
 import type { HuddleDevice } from "./huddle-devices";
 import { NO_REACTIONS, type ShownReactions } from "./huddle-reactions";
 
@@ -23,6 +24,11 @@ export interface JoinedHuddle {
    * sends or receives lost on the way, or round trips of a second or more (huddle-connection.ts).
    */
   unstable: boolean;
+  /**
+   * How the tab's captions of its own person stand (huddle-captions.ts): off, until they turn them on,
+   * starting while the speech model loads, and then live, or at the pace the computer keeps up with.
+   */
+  captioning: HuddleCaptioning;
   /** Whether the tab has a microphone to unmute. Without one its person only listens. */
   microphone: boolean;
   /** That microphone, by its device's id: empty with none, and where the browser doesn't say which it is. */
@@ -66,6 +72,8 @@ export interface HuddleControls {
   setSticker(sticker: HuddleSticker | null): void;
   /** Reacts with `emoji`, which rises from the base of the huddle for a moment, for everyone in it, once the room has told them of it. */
   react(emoji: string): void;
+  /** Captions what the tab's person says, on their own computer, for everyone in the huddle to read, or stops. */
+  setCaptions(on: boolean): void;
 }
 
 /** The id the huddle opened has in the page, where Skip to main content goes while it covers the page. */
@@ -119,6 +127,25 @@ export const shownReactions = () => reactions;
 export function showReactions(shown: ShownReactions): void {
   reactions = shown;
   for (const listener of reactionListeners) listener();
+}
+
+// A caption changes as its phrase is said, so the ones that show are kept apart from the huddle as well.
+let captions = NO_CAPTIONS;
+const captionListeners = new Set<() => void>();
+
+/** Hears whenever the captions that show in the tab's huddle change, until the function returned is called. */
+export function watchCaptions(listener: () => void): () => void {
+  captionListeners.add(listener);
+  return () => void captionListeners.delete(listener);
+}
+
+/** The captions that show in the tab's huddle now, and how far along its own are while they load. */
+export const shownCaptions = () => captions;
+
+/** Shows the captions that show in the tab's huddle. The huddle's own code calls this. */
+export function showCaptions(shown: ShownCaptions): void {
+  captions = shown;
+  for (const listener of captionListeners) listener();
 }
 
 // Which of a huddle's own sounds the tab's person hears is theirs to say on their profile, whether or
@@ -209,6 +236,9 @@ export const showHuddleSticker = (sticker: HuddleSticker | null) => controls?.se
 
 /** Reacts with `emoji` in the tab's huddle, if it's in one: it rises from the huddle's base for a moment, for everyone in it. */
 export const reactInHuddle = (emoji: string) => controls?.react(emoji);
+
+/** Captions what the tab's person says in its huddle, on their own computer, for everyone in it to read, or stops, if it's in one. */
+export const captionHuddle = (on: boolean) => controls?.setCaptions(on);
 
 /**
  * Has `say` told whatever the tab's huddle has to tell its person, until the function returned is

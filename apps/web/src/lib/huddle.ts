@@ -20,6 +20,8 @@ import {
 } from "@ember/protocol/huddles";
 import { socketUrl } from "./api";
 import { keepScreenAwake } from "./huddle-awake";
+import { captionsElsewhere, type CaptionsElsewhere } from "./huddle-caption-fallback";
+import { captioner, CAPTIONS_AFTER_PAUSES, CAPTIONS_BEHIND, CAPTIONS_FAILED, captionsShown, isCaptioning, type HuddleCaptioner } from "./huddle-captions";
 import { smallerOf, watchConnection } from "./huddle-connection";
 import {
   CAMERA_HEIGHTS,
@@ -48,7 +50,7 @@ import { reactionsShown } from "./huddle-reactions";
 import { huddleSounds } from "./huddle-sounds";
 import { huddleSpeaker, type HuddleSpeaker } from "./huddle-speaker";
 import { whoSpeaks, type HuddleSpeaking } from "./huddle-speaking";
-import { endHuddle, leaveHuddle, showHuddle, showReactions, showSpeaking, tellOfHuddle, videoQuality, type HuddleControls, type JoinedHuddle } from "./huddle-store";
+import { endHuddle, leaveHuddle, showCaptions, showHuddle, showReactions, showSpeaking, tellOfHuddle, videoQuality, type HuddleControls, type JoinedHuddle } from "./huddle-store";
 import { reconnectingSocket } from "./reconnecting-socket";
 
 // A tab's side of a huddle. Its socket to the room (`/api/rooms/:id/huddle`) says who's in the huddle and
@@ -82,6 +84,9 @@ import { reconnectingSocket } from "./reconnecting-socket";
 //
 // The room's answers say which of those pairs they're about, and not which frame they're to, so the tab
 // asks one thing at a time of each connection, and waits for the answer before it asks the next.
+//
+// A tab captions what its own person says once they turn captions on, on their own computer, and the
+// room passes the words to everyone else (huddle-captions.ts). Everyone reads the captions there are.
 //
 // A phone's browser stops a page once its screen locks, so a huddle keeps a phone's screen awake
 // (huddle-awake.ts). And a phone opens one of its cameras at a time, so the camera that's on is let go
@@ -279,11 +284,12 @@ function voicesThrough(speaker: HuddleSpeaker, speaking: HuddleSpeaking) {
 /** Whether the tab's person is the only one in its huddle, as far as the room has said. */
 const isAlone = ({ connected, you, people }: JoinedHuddle) => connected && people.every(({ user }) => user.id === you?.id);
 
-/** The tab's own `person` as the tab has them, whatever the room last said: as muted as it is, showing the sticker it shows, and with the connection it finds it has. */
-function asTheTabHas(person: HuddlePerson, { muted, sticker, unstable }: JoinedHuddle): HuddlePerson {
-  if (person.muted === muted && (person.sticker ?? null) === sticker && (person.unstable ?? false) === unstable) return person;
-  const { sticker: _, unstable: __, ...rest } = person;
-  return { ...rest, muted, ...(sticker && { sticker }), ...(unstable && { unstable }) };
+/** The tab's own `person` as the tab has them, whatever the room last said: as muted as it is, showing the sticker it shows, with the connection it finds it has, and captioned while it captions them. */
+function asTheTabHas(person: HuddlePerson, { muted, sticker, unstable, captioning }: JoinedHuddle): HuddlePerson {
+  const captioned = isCaptioning(captioning);
+  if (person.muted === muted && (person.sticker ?? null) === sticker && (person.unstable ?? false) === unstable && (person.captioned ?? false) === captioned) return person;
+  const { sticker: _, unstable: __, captioned: ___, ...rest } = person;
+  return { ...rest, muted, ...(sticker && { sticker }), ...(unstable && { unstable }), ...(captioned && { captioned }) };
 }
 
 /** What each of a tab's connections to the SFU has of the huddle it's part of. */
@@ -703,6 +709,7 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     muted: muted || !track,
     sticker: null,
     unstable: false,
+    captioning: "off",
     microphone: track !== null,
     microphoneId: microphoneOf(voice),
     speakerId,
@@ -732,6 +739,13 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
   const voices = voicesThrough(speaker, speaking);
   const sounds = huddleSounds(speaker);
   const reactions = reactionsShown(showReactions);
+  const captions = captionsShown(showCaptions);
+  /** What captions the tab's own person, while their captions are on, or on their way. */
+  let captioning: HuddleCaptioner | null = null;
+  /** The number the next phrase the tab captions has: each has its own for as long as the tab is in the huddle, however often captions go off and on. */
+  let nextLine = 0;
+  /** What captions them in the tab's place, once their computer has fallen behind, where anything does. */
+  let elsewhere: CaptionsElsewhere | null = null;
 
   const socket = reconnectingSocket<HuddleClientFrame>({
     url: () => huddleSocketUrl(roomId, huddle.muted),
@@ -863,6 +877,10 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     react(emoji) {
       socket.send({ type: "huddle.react", emoji });
     },
+    setCaptions(on) {
+      if (on) startCaptions();
+      else stopCaptions();
+    },
   };
 
   /** Shows the huddle with `changes`, the tab's person among its people as the tab has them. */
@@ -874,8 +892,66 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     sounds.setAlone(isAlone(huddle));
   }
 
+  /**
+   * Captions what the tab's person says from now: a worker of the tab's loads the speech model, which
+   * its person sees coming, and then reads what the microphone hears. The others see that the tab
+   * captions once it does, and are sent each caption, which the tab shows its own person as it does
+   * theirs. A computer that falls behind stops, and its person is told.
+   */
+  function startCaptions() {
+    if (over || captioning || !track || !huddle.microphone) return;
+    elsewhere?.stop();
+    elsewhere = null;
+    captions.load(0);
+    show({ captioning: "starting" });
+    captioning = captioner(nextLine, {
+      loading: captions.load,
+      ready() {
+        captions.load(null);
+        socket.send({ type: "huddle.captions", on: true });
+        show({ captioning: "live" });
+      },
+      said(line, text, final) {
+        nextLine = Math.max(nextLine, line + 1);
+        if (huddle.you) captions.show(huddle.you.id, line, text, final);
+        socket.send({ type: "huddle.caption", line, text, ...(final && { final: true as const }) });
+      },
+      paced(pace) {
+        if (pace !== "behind") {
+          if (pace === "pauses") tellOfHuddle(CAPTIONS_AFTER_PAUSES);
+          return show({ captioning: pace });
+        }
+        // The captioner has stopped itself.
+        captioning = null;
+        stopCaptions();
+        elsewhere = captionsElsewhere(roomId);
+        if (!elsewhere) tellOfHuddle(CAPTIONS_BEHIND);
+      },
+      failed() {
+        captioning = null;
+        stopCaptions();
+        tellOfHuddle(CAPTIONS_FAILED);
+      },
+    });
+    captioning.hear(track);
+  }
+
+  /** Captions the tab's person no longer, which the others see, and shows nothing more of what they said. */
+  function stopCaptions() {
+    captioning?.stop();
+    captioning = null;
+    elsewhere?.stop();
+    elsewhere = null;
+    captions.load(null);
+    if (huddle.captioning === "off") return;
+    if (isCaptioning(huddle.captioning)) socket.send({ type: "huddle.captions", on: false });
+    if (huddle.you) captions.forget(huddle.you.id);
+    show({ captioning: "off" });
+  }
+
   // A microphone that's unplugged, or that the browser stops letting the page use, leaves its person listening.
   const microphoneGone = () => {
+    captioning?.hear(null);
     if (huddle.you) speaking.forget(huddle.you.id);
     socket.send({ type: "huddle.mute", muted: true });
     show({ muted: true, microphone: false, microphoneId: "" });
@@ -903,6 +979,7 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     next.enabled = !huddle.muted;
     next.addEventListener("ended", microphoneGone);
     if (huddle.you) speaking.hear(huddle.you.id, next);
+    captioning?.hear(next);
     show({ microphone: true, microphoneId: microphoneOf(opened) });
     // A tab the room has yet to let in, or let back in, publishes it with the room's welcome.
     if (huddle.connected) void sending.audio.swap();
@@ -1064,6 +1141,9 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
     speaking.stop();
     showSpeaking(new Set());
     reactions.stop();
+    captioning?.stop();
+    elsewhere?.stop();
+    captions.stop();
     sounds.end(huddle.you !== null);
     speaker.stopAll();
     track?.removeEventListener("ended", microphoneGone);
@@ -1130,6 +1210,8 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
         if (mine && (mine.sticker ?? null) !== huddle.sticker) socket.send({ type: "huddle.sticker", sticker: huddle.sticker });
         // Nor that the tab finds its connection unstable.
         if (mine && (mine.unstable ?? false) !== huddle.unstable) socket.send({ type: "huddle.connection", unstable: huddle.unstable });
+        // Nor that it captions its person.
+        if (mine && (mine.captioned ?? false) !== isCaptioning(huddle.captioning)) socket.send({ type: "huddle.captions", on: isCaptioning(huddle.captioning) });
         // Let in, and not let back in after the tab's connection to the room dropped.
         if (!huddle.you) {
           sounds.joined();
@@ -1139,7 +1221,11 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
           if (invite.length > 0 && frame.people.every(({ user }) => user.id === frame.you.id)) socket.send({ type: "huddle.invite", userIds: invite });
         }
         // Whoever left while the tab's connection to the room was down takes what they sent with them, as one who leaves does.
-        for (const { user } of huddle.people) if (!frame.people.some((person) => person.user.id === user.id)) reactions.forget(user.id);
+        for (const { user } of huddle.people) {
+          if (frame.people.some((person) => person.user.id === user.id)) continue;
+          reactions.forget(user.id);
+          captions.forget(user.id);
+        }
         show({ connected: true, you: frame.you, people: frame.people, messageId: frame.messageId });
         for (const kind of HUDDLE_TRACK_KINDS) void sending[kind].publish();
         return listen();
@@ -1148,6 +1234,8 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
       case "huddle.changed": {
         const { person } = frame;
         for (const kind of HUDDLE_TRACK_KINDS) if (!person[kind]) receiving[kind].forget(person.user.id);
+        // Whoever is captioned no longer has said the last that shows of them, but for the tab's own person, whose captions the tab knows of itself.
+        if (!person.captioned && person.user.id !== huddle.you?.id) captions.forget(person.user.id);
         const known = huddle.people.some(({ user }) => user.id === person.user.id);
         if (!known) sounds.joined();
         show({ people: known ? huddle.people.map((other) => (other.user.id === person.user.id ? person : other)) : [...huddle.people, person] });
@@ -1156,10 +1244,14 @@ export function joinHuddle({ roomId, muted, microphone, camera, speakerId, invit
       case "huddle.left":
         for (const kind of HUDDLE_TRACK_KINDS) receiving[kind].forget(frame.userId);
         reactions.forget(frame.userId);
+        captions.forget(frame.userId);
         if (huddle.people.some(({ user }) => user.id === frame.userId)) sounds.left();
         return show({ people: huddle.people.filter(({ user }) => user.id !== frame.userId) });
       case "huddle.reacted":
         if (huddle.people.some(({ user }) => user.id === frame.userId)) reactions.show(frame.userId, frame.emoji);
+        return;
+      case "huddle.captioned":
+        if (huddle.people.some(({ user, captioned }) => user.id === frame.userId && captioned)) captions.show(frame.userId, frame.line, frame.text, frame.final === true);
         return;
       case "huddle.published":
         return void sending[frame.kind].published(frame.sdp);

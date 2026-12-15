@@ -28,24 +28,28 @@ export const TURN_PORT = Number(process.env.E2E_TURN_PORT ?? 8795);
 /** The project that sets the second server up. */
 export const SETTINGS_FIRST_RUN = "workspace-settings-first-run";
 
+/**
+ * What the second server's Chromium starts with. `wrangler dev` serves HTTPS with a certificate of its
+ * own making, which Chromium's own flag accepts during the handshake, rather than refusing it first,
+ * which the server would log as an error. And for the huddles spec: microphones that beep, speakers, and
+ * three cameras with a made-up picture, which a page may use without asking anyone. The second camera's
+ * picture is a depth camera's, which no connection sends.
+ */
+const SETTINGS_BROWSER_ARGS = ["--ignore-certificate-errors", "--use-fake-device-for-media-stream=device-count=3", "--use-fake-ui-for-media-stream"];
+
+/** How that Chromium launches, with `more` to start it with besides, as the captions spec's has a microphone that speaks. */
+export const settingsBrowser = (...more: string[]): PlaywrightWorkerOptions["launchOptions"] => ({
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  args: [...SETTINGS_BROWSER_ARGS, ...more],
+});
+
 /** A desktop Chromium on the second server, which is served over HTTPS, as a deployment is. */
 const ON_SETTINGS_SERVER: Project<PlaywrightTestOptions, PlaywrightWorkerOptions>["use"] = {
   ...devices["Desktop Chrome"],
   browserName: "chromium",
   baseURL: `https://127.0.0.1:${SETTINGS_SERVER_PORT}`,
-  // `wrangler dev` serves HTTPS with a certificate of its own making. Chromium's own flag accepts
-  // it during the handshake, rather than refusing it first, which the server would log as an error.
   ignoreHTTPSErrors: true,
-  launchOptions: {
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
-    args: [
-      "--ignore-certificate-errors",
-      // For the huddles spec: microphones that beep, speakers, and three cameras with a made-up picture, which a page
-      // may use without asking anyone. The second camera's picture is a depth camera's, which no connection sends.
-      "--use-fake-device-for-media-stream=device-count=3",
-      "--use-fake-ui-for-media-stream",
-    ],
-  },
+  launchOptions: settingsBrowser(),
 };
 
 export const workspaceSettingsProjects: Project<PlaywrightTestOptions, PlaywrightWorkerOptions>[] = [

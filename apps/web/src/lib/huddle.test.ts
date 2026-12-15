@@ -20,12 +20,14 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { audioEngine } from "@/test-audio-engine";
 import { ANSWER_TIMEOUT_MS, CAMERA_BITRATE, FULL_HD_CAMERA_BITRATE, joinHuddle, LARGE_CAMERA_BITRATE, LISTEN_AGAIN_MS, PUBLISH_AGAIN_MS, SCREEN_BITRATES, SMALL_CAMERA_BITRATE } from "./huddle";
+import { CAPTION_SHOWS_MS, CAPTIONS_AFTER_PAUSES, CAPTIONS_BEHIND, CAPTIONS_FAILED, NO_CAPTIONS, type CaptionerHeard } from "./huddle-captions";
 import { CHECKED_EVERY_MS, LARGER_AFTER_MS, SMALLER_EVERY_MS, STEADY_AFTER } from "./huddle-connection";
 import { CAMERA_WENT_OFF, NO_CAMERA, NO_OTHER_CAMERA, NO_OTHER_MICROPHONE, NO_OTHER_SPEAKER, NO_SCREEN, STILL_NO_MICROPHONE } from "./huddle-devices";
 import { NO_REACTIONS, REACTION_SHOWS_MS } from "./huddle-reactions";
 import { MUSIC_AFTER_MS } from "./huddle-sounds";
 import { MEASURED_EVERY_MS, SPEAKING_LEVEL } from "./huddle-speaking";
 import {
+  captionHuddle,
   chooseHuddleDevice,
   hearHuddle,
   inviteToHuddle,
@@ -40,6 +42,7 @@ import {
   showHuddleCamera,
   showHuddleSticker,
   showHuddleThread,
+  shownCaptions,
   shownReactions,
   switchHuddleCamera,
   takeCamerasIn,
@@ -47,6 +50,17 @@ import {
   watchReactions,
   watchSpeaking,
 } from "./huddle-store";
+
+/** Stands in for what captions a tab's microphone, which jsdom has no worker or audio engine for: what each was started with, and asked. */
+const captioners = vi.hoisted(() => [] as Array<{ first: number; heard: CaptionerHeard; hear: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }>);
+vi.mock("./huddle-captions", async (original) => ({
+  ...(await original<typeof import("./huddle-captions")>()),
+  captioner: (first: number, heard: CaptionerHeard) => {
+    const made = { first, heard, hear: vi.fn(), stop: vi.fn() };
+    captioners.push(made);
+    return made;
+  },
+}));
 
 /** Stands in for the browser's WebSocket; tests play the room and the network. */
 class FakeSocket {
@@ -483,7 +497,7 @@ describe("Joining a huddle", () => {
     joinHuddle({ roomId: "general", muted: false, microphone: microphone as unknown as MediaStream, camera: null, speakerId: "" });
 
     expect(socket().url).toBe("ws://localhost:3000/api/rooms/general/huddle");
-    const joining = { roomId: "general", connected: false, you: null, people: [], muted: false, sticker: null, unstable: false, microphone: true, microphoneId: "built-in", speakerId: "", camera: null, watched: new Map(), screen: null, screens: new Map(), open: true, thread: true };
+    const joining = { roomId: "general", connected: false, you: null, people: [], muted: false, sticker: null, unstable: false, captioning: "off", microphone: true, microphoneId: "built-in", speakerId: "", camera: null, watched: new Map(), screen: null, screens: new Map(), open: true, thread: true };
     expect(joinedHuddle()).toEqual(joining);
     expect(shown).toHaveBeenCalledTimes(1);
     // Nothing is asked of the room before it has said who the tab is.
@@ -3699,6 +3713,154 @@ describe("A huddle on an unstable connection", () => {
     room.receive({ type: "huddle.listening", kind: "video" });
     takeCamerasIn("large");
     expect(room.take()).toEqual([{ type: "huddle.listen", kind: "video", watch: [grace.id], size: "medium" }]);
+  });
+});
+
+describe("Captions in a huddle", () => {
+  const captioner = () => captioners.at(-1)!;
+  /** The captions that show, in order, each by whose it is, its phrase, and its text, ended with a full stop once it's whole. */
+  const shown = () => shownCaptions().captions.map(({ userId, line, text, final }) => [userId, line, final ? `${text}.` : text]);
+  beforeEach(() => void captioners.splice(0));
+
+  it("are the tab's own person's once they turn them on: the model loads, and then the others see they're captioned, and are sent what they say", async () => {
+    const room = await joined([person(grace)]);
+    room.take();
+    expect(joinedHuddle()).toMatchObject({ captioning: "off" });
+
+    captionHuddle(true);
+    expect(joinedHuddle()).toMatchObject({ captioning: "starting" });
+    expect(captioner().first).toBe(0);
+    expect(captioner().hear.mock.calls).toEqual([[microphoneTrack()]]);
+    // Asked again while they start, nothing more starts.
+    captionHuddle(true);
+    expect(captioners).toHaveLength(1);
+    captioner().heard.loading(0.4);
+    expect(shownCaptions()).toEqual({ captions: [], loading: 0.4 });
+    // Nobody is told the tab captions until it does, and its person isn't captioned on their own tile either.
+    expect(room.take()).toEqual([]);
+    expect(joinedHuddle()!.people.find(({ user }) => user.id === ada.id)!.captioned).toBeUndefined();
+
+    captioner().heard.ready();
+    expect(room.take()).toEqual([{ type: "huddle.captions", on: true }]);
+    expect(joinedHuddle()).toMatchObject({ captioning: "live" });
+    expect(joinedHuddle()!.people.find(({ user }) => user.id === ada.id)!.captioned).toBe(true);
+    expect(shownCaptions()).toEqual(NO_CAPTIONS);
+
+    // What they say goes to the room, and shows on their own page as it does on everyone's.
+    captioner().heard.said(0, "Ask not", false);
+    captioner().heard.said(0, "Ask not what your country can do for you", true);
+    expect(room.take()).toEqual([
+      { type: "huddle.caption", line: 0, text: "Ask not" },
+      { type: "huddle.caption", line: 0, text: "Ask not what your country can do for you", final: true },
+    ]);
+    expect(shown()).toEqual([[ada.id, 0, "Ask not what your country can do for you."]]);
+    await wait(CAPTION_SHOWS_MS);
+    expect(shown()).toEqual([]);
+  });
+
+  it("show what the others' tabs caption of them, while their tile says they're captioned", async () => {
+    const room = await joined([person(grace)]);
+    // Not of someone the room hasn't said is captioned, nor of someone who isn't in the huddle.
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 0, text: "Unseen" });
+    room.receive({ type: "huddle.changed", person: person(grace, { captioned: true }) });
+    room.receive({ type: "huddle.captioned", userId: linus.id, line: 0, text: "Unseen too" });
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 1, text: "Well" });
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 1, text: "Well, hello", final: true });
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 2, text: "How" });
+    expect(shown()).toEqual([
+      [grace.id, 1, "Well, hello."],
+      [grace.id, 2, "How"],
+    ]);
+    // Once she's captioned no longer, nothing more shows of her, and the same once she has left.
+    room.receive({ type: "huddle.changed", person: person(grace) });
+    expect(shown()).toEqual([]);
+    room.receive({ type: "huddle.changed", person: person(grace, { captioned: true }) });
+    room.receive({ type: "huddle.captioned", userId: grace.id, line: 0, text: "Back" });
+    expect(shown()).toEqual([[grace.id, 0, "Back"]]);
+    room.receive({ type: "huddle.left", userId: grace.id });
+    expect(shown()).toEqual([]);
+  });
+
+  it("stop as their person turns them off, which the others see, and number their phrases on from where they were when turned on again", async () => {
+    const room = await joined([person(grace)]);
+    captionHuddle(true);
+    const first = captioner();
+    first.heard.ready();
+    first.heard.said(4, "Hello", false);
+    room.take();
+
+    captionHuddle(false);
+    expect(first.stop).toHaveBeenCalledTimes(1);
+    expect(room.take()).toEqual([{ type: "huddle.captions", on: false }]);
+    expect(joinedHuddle()).toMatchObject({ captioning: "off" });
+    expect(joinedHuddle()!.people.find(({ user }) => user.id === ada.id)!.captioned).toBeUndefined();
+    expect(shown()).toEqual([]);
+
+    captionHuddle(true);
+    expect(captioners).toHaveLength(2);
+    expect(captioner().first).toBe(5);
+    // Turned off before the model has loaded, the others were never told, and aren't now.
+    captionHuddle(false);
+    expect(room.take()).toEqual([]);
+    expect(shownCaptions()).toEqual(NO_CAPTIONS);
+  });
+
+  it("show after each pause on a computer that can't keep up word by word, and go off on one that falls behind, which its person is told", async () => {
+    const said = vi.fn();
+    const stop = hearHuddle(said);
+    const room = await joined([person(grace)]);
+    captionHuddle(true);
+    captioner().heard.ready();
+    room.take();
+
+    captioner().heard.paced("pauses");
+    expect(joinedHuddle()).toMatchObject({ captioning: "pauses" });
+    expect(said.mock.calls).toEqual([[CAPTIONS_AFTER_PAUSES]]);
+    // Still captioned, as the others see.
+    expect(room.take()).toEqual([]);
+    captioner().heard.paced("live");
+    expect(joinedHuddle()).toMatchObject({ captioning: "live" });
+    expect(said).toHaveBeenCalledTimes(1);
+
+    // There's nowhere else for their captions to come from yet, so they're off.
+    captioner().heard.paced("behind");
+    expect(joinedHuddle()).toMatchObject({ captioning: "off" });
+    expect(room.take()).toEqual([{ type: "huddle.captions", on: false }]);
+    expect(said.mock.calls.at(-1)).toEqual([CAPTIONS_BEHIND]);
+
+    // And one whose captions can't start is told that.
+    captionHuddle(true);
+    captioner().heard.failed();
+    expect(joinedHuddle()).toMatchObject({ captioning: "off" });
+    expect(said.mock.calls.at(-1)).toEqual([CAPTIONS_FAILED]);
+    expect(room.take()).toEqual([]);
+    stop();
+  });
+
+  it("follow their person to another microphone, hear nothing once it's gone, and tell the room again when the tab is let back in", async () => {
+    const room = await joined([person(grace)]);
+    captionHuddle(true);
+    captioner().heard.ready();
+    room.take();
+
+    // Let back in after its connection to the room dropped, the tab says again that it captions.
+    room.close(1006);
+    await wait(5_000);
+    socket().open();
+    const again = await welcomed([person(grace)]);
+    expect(again.take()).toContainEqual({ type: "huddle.captions", on: true });
+
+    microphoneTrack().dispatchEvent(new Event("ended"));
+    expect(captioner().hear.mock.calls.at(-1)).toEqual([null]);
+
+    // And nothing is captioned without a microphone to hear.
+    leaveHuddle();
+    expect(captioner().stop).toHaveBeenCalled();
+    await joined([], { microphone: null });
+    const before = captioners.length;
+    captionHuddle(true);
+    expect(captioners).toHaveLength(before);
+    expect(joinedHuddle()).toMatchObject({ captioning: "off" });
   });
 });
 
