@@ -1,3 +1,5 @@
+import type { Reread } from "./huddle-caption-log";
+
 // The second reading of a huddle's captions. The model that keeps up with someone as they speak is a
 // small one (huddle-caption-worker.ts), so once a phrase is whole, a larger one reads it again, in a
 // worker of its own, and its text takes the place of the first. The first shows meanwhile, so nobody
@@ -30,8 +32,8 @@ export function isStuck(text: string): boolean {
 export interface Rereads {
   /** Phrase `line` is whole, reads `text`, and is being read again. */
   wait(line: number, text: string): void;
-  /** The second reading of phrase `line`, or null when there's none to take the first's place. */
-  read(line: number, better: string | null): void;
+  /** The second reading of phrase `line`, or null when there's none, which takes the first's place unless it's no better: answers what became of it. */
+  read(line: number, text: string | null): Reread;
   /** No second reading is to come of any of them. */
   giveUp(): void;
   /** Forgets them all. */
@@ -41,12 +43,14 @@ export interface Rereads {
 /** Has `settled` hear the last text of each phrase: its second reading if that comes in time, and otherwise its first. */
 export function rereads(settled: (line: number, text: string) => void): Rereads {
   const waiting = new Map<number, { text: string; timer: ReturnType<typeof setTimeout> }>();
-  const read = (line: number, better: string | null) => {
+  const read = (line: number, text: string | null): Reread => {
     const first = waiting.get(line);
-    if (!first) return;
+    if (!first) return "late";
     clearTimeout(first.timer);
     waiting.delete(line);
-    settled(line, better ?? first.text);
+    const fate = !text ? "nothing" : isStuck(text) ? "stuck" : text === first.text ? "same" : "better";
+    settled(line, fate === "better" ? text! : first.text);
+    return fate;
   };
   return {
     wait(line, text) {

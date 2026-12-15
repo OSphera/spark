@@ -714,6 +714,13 @@ not built, since it would send their voice out of the huddle, which is a differe
 one. A phone has captions in More's menu. The button is there only in a browser that can run the
 model: one with WebAssembly, workers and an audio worklet.
 
+To see how captions do on a computer, open the browser's console (Command-Option-I on a Mac,
+Control-Shift-I on Windows and Linux, in Spark Desktop too) and look for lines that start with
+`[captions]`: which models loaded, how long each phrase took to read, what became of its second
+reading, and why captions slowed or stopped. They say nothing of what was said, so they can be pasted
+in a bug report. The first of them say what to type to have your own words in them as well. They stay
+in your browser.
+
 The models are Moonshine's tiny and base ones (Useful Sensors, MIT license), run by transformers.js (Apache
 2.0) on ONNX Runtime Web (MIT). They aren't in Ember's repository: `pnpm build` fetches them the first
 time, about 125 MB, from Hugging Face and jsDelivr, at pinned versions, checks each file against its

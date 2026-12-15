@@ -53,6 +53,9 @@ test("someone in a huddle has their own computer caption what they say, which th
       if (frame.type === "huddle.caption") sent.push(frame);
     }),
   );
+  /** What the captions say of themselves in the console. */
+  const log: string[] = [];
+  page.on("console", (message) => void (message.text().startsWith("[captions]") && log.push(message.text())));
   page.on("console", (message) => void (/Content Security Policy/i.test(message.text()) && refused.push(message.text())));
 
   // Ada starts the room's huddle, and Grace, who joins Ember with the join link, joins it.
@@ -108,6 +111,9 @@ test("someone in a huddle has their own computer caption what they say, which th
   expect(reread.map(({ final, whole }) => ({ final, whole }))).toEqual([{ whole: true }, { final: true }]);
   expect(reread[1]!.text).toMatch(/budget meeting to the middle of October/i);
   expect((await Promise.all(largerModel)).map((response) => [new URL(response.url()).origin, response.status()])).toEqual([1, 2].map(() => [new URL(page.url()).origin, 200]));
+  // The console says so, and nothing of what she said.
+  await expect.poll(() => log.join("\n")).toMatch(/the larger model is ready[^]*phrase \d+ again: \d\.\d s of speech read in \d\.\d\d s, (took the first's place|the same as the first)/);
+  expect(log.join("\n")).not.toMatch(/budget|October/i);
   // Grace, whose microphone hears the same recording, isn't captioned: she hasn't asked to be.
   await expect(captionsIn(adasHuddle).filter({ hasText: her.name })).toHaveCount(0);
   // The model ran under those policies, which refused it nothing.

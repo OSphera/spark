@@ -2,7 +2,8 @@ import { MAX_CAPTION_LENGTH } from "@ember/protocol/huddles";
 import { CAPTION_LIBRARY, CAPTION_MODEL, CAPTION_MODELS, CAPTION_RUNTIME, CAPTION_WASM, CAPTION_WASM_BYTES, REREAD_MODEL, servedAt, type CaptionModel } from "./huddle-caption-files";
 import { hasToSpare, pacedAfter, UNPACED, type CaptionPace } from "./huddle-caption-pace";
 import { CAPTION_RATE, phrasesOf, type Phrase, type Phrases } from "./huddle-caption-phrases";
-import { isStuck, REREAD_WAIT_MS } from "./huddle-caption-rereads";
+import type { Reading } from "./huddle-caption-log";
+import { REREAD_WAIT_MS } from "./huddle-caption-rereads";
 
 // The worker that captions a tab's own microphone in a huddle, apart from the page, so that nothing
 // it does holds the page up, or the voices. It runs Moonshine's tiny speech model with transformers.js
@@ -39,10 +40,10 @@ export type CaptionWorkerReport =
   | { type: "loading"; share: number }
   /** The model is loaded, and it captions what it hears. */
   | { type: "ready" }
-  /** The text of phrase `line` as it reads it now, and whether that's the last of it, or the whole phrase, which the second worker reads again. */
-  | { type: "caption"; line: number; text: string; final: boolean; whole?: true }
-  /** The second worker's text of the whole phrase `line`, or null when it has none to take the first's place. */
-  | { type: "reread"; line: number; text: string | null }
+  /** The text of phrase `line` as it reads it now, and whether that's the last of it, or the whole phrase, which the second worker reads again. A whole phrase says how long it took to read. */
+  | { type: "caption"; line: number; text: string; final: boolean; whole?: true; reading?: Reading }
+  /** The second worker's text of the whole phrase `line`, and how long that took, or null when its turn came too late to read it. */
+  | { type: "reread"; line: number; text: string | null; reading?: Reading }
   /** The computer keeps up with enough to spare for a second worker. It's told once. */
   | { type: "spare" }
   /** How it captions from now, the computer keeping up as it does. Once it's behind, it captions nothing more. */
@@ -179,14 +180,15 @@ const begun = new Set<number>();
 /** What a caption says of `text`, as the model gave it: no longer than a caption gets. */
 const captionOf = (text: string) => text.trim().slice(0, MAX_CAPTION_LENGTH);
 
-/** Reads `phrase` once the readings asked for before it are done, times it, and answers its text, or null once the computer has fallen behind, or when its turn comes after `until`. */
-function textOf({ samples, seconds }: Pick<Phrase, "samples" | "seconds">, until = Infinity): Promise<string | null> {
+/** Reads `phrase` once the readings asked for before it are done, times it, and answers its text and how long that took, or null once the computer has fallen behind, or when its turn comes after `until`. */
+function textOf({ samples, seconds }: Pick<Phrase, "samples" | "seconds">, until = Infinity): Promise<{ text: string; reading: Reading } | null> {
   const asked = last.then(async () => {
     if (!read || paced.pace === "behind" || performance.now() > until) return null;
     const started = performance.now();
     const { text } = await read(samples);
-    keepPace(seconds, performance.now() - started);
-    return captionOf(text);
+    const ms = performance.now() - started;
+    keepPace(seconds, ms);
+    return { text: captionOf(text), reading: { seconds, ms } };
   });
   last = asked.catch(() => {});
   return asked;
@@ -213,24 +215,24 @@ function hearNothing(): void {
 
 /** Tells the page the whole of a phrase that has ended, and has the second worker read it again, where there's one, or with nothing, that a phrase it was told the start of had no words in it after all. */
 async function finish(phrase: Phrase): Promise<void> {
-  const text = phrase.brief ? "" : await textOf(phrase);
+  const got = phrase.brief ? { text: "" } : await textOf(phrase);
   const known = begun.delete(phrase.line);
-  if (text === null || (text === "" && !known)) return;
-  if (!again || text === "") return report({ type: "caption", line: phrase.line, text, final: true });
-  report({ type: "caption", line: phrase.line, text, final: false, whole: true });
+  if (got === null || (got.text === "" && !known)) return;
+  if (!again || got.text === "") return report({ type: "caption", line: phrase.line, ...got, final: true });
+  report({ type: "caption", line: phrase.line, ...got, final: false, whole: true });
   again.postMessage(phrase, [phrase.samples.buffer]);
 }
 
-/** Reads a whole phrase again, as the second worker does, and tells the page its text, if it has one that can take the first's place. */
+/** Reads a whole phrase again, as the second worker does, and tells the page its text. */
 async function reread(phrase: Phrase): Promise<void> {
-  const text = await textOf(phrase, performance.now() + REREAD_WAIT_MS);
-  report({ type: "reread", line: phrase.line, text: text && !isStuck(text) ? text : null });
+  const got = await textOf(phrase, performance.now() + REREAD_WAIT_MS);
+  report({ type: "reread", line: phrase.line, ...(got ?? { text: null }) });
 }
 
 /** Tells the page a phrase as far as it's been said, unless it ended while that was read: its whole text is on its way, or there. */
 async function refresh(phrase: Phrase): Promise<void> {
   reading = true;
-  const text = await textOf(phrase).finally(() => (reading = false));
+  const text = (await textOf(phrase).finally(() => (reading = false)))?.text;
   if (!text || phrase.line < next) return;
   begun.add(phrase.line);
   report({ type: "caption", line: phrase.line, text, final: false });

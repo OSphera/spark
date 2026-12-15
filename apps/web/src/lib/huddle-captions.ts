@@ -1,5 +1,6 @@
 import type { UserId } from "@ember/protocol";
 import type { CaptionPace } from "./huddle-caption-pace";
+import { logCaptions, logReading, logStart } from "./huddle-caption-log";
 import { rereads } from "./huddle-caption-rereads";
 import tapUrl from "./huddle-caption-tap.ts?worker&url";
 import type { CaptionWorkerOrder, CaptionWorkerReport } from "./huddle-caption-worker";
@@ -100,6 +101,7 @@ export interface HuddleCaptioner {
  * captions its person had on last time, it runs once they've touched the page.
  */
 export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner {
+  const since = logStart(hasTouchKeyboard());
   let stopped = false;
   let microphone: MediaStreamTrack | null = null;
   /** What feeds the microphone to the tap, while there's one. */
@@ -128,6 +130,7 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
   };
 
   function stop() {
+    if (!stopped) logCaptions(`stopped after ${since()}`);
     stopped = true;
     stopWatchingPage();
     worker.terminate();
@@ -155,13 +158,17 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
 
   /** Has each whole phrase read again from now, once the second worker has loaded its model. */
   function startSecond() {
-    if (second || hasTouchKeyboard()) return;
+    if (second) return;
+    if (hasTouchKeyboard()) return logCaptions("enough to spare to read phrases again, but not where touch is the main input");
+    logCaptions(`enough to spare to read phrases again: loading the larger model, ${since()} in`);
     const { port1, port2 } = new MessageChannel();
     const starting = (second = started());
     starting.onmessage = ({ data }: MessageEvent<CaptionWorkerReport>) => {
       if (second !== starting) return;
-      if (data.type === "ready") order({ type: "reread", port: port1 }, [port1]);
-      else if (data.type === "reread") again.read(data.line, data.text);
+      if (data.type === "ready") {
+        order({ type: "reread", port: port1 }, [port1]);
+        logCaptions(`the larger model is ready, ${since()} in`);
+      } else if (data.type === "reread") logReading(data.line, data.reading, data.text ?? "", again.read(data.line, data.text));
       else if (data.type === "failed") stopSecond(data.error);
       else if (data.type === "pace" && data.pace === "behind") stopSecond("it fell behind");
     };
@@ -174,7 +181,7 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
   /** Has phrases read once from now, as they were before the second worker, whose person isn't told: their captions go on. */
   function stopSecond(why: string) {
     if (!second) return;
-    console.warn("Captions aren't read again", why);
+    logCaptions(`phrases aren't read again from ${since()} in: ${why}`);
     second.terminate();
     second = null;
     order({ type: "reread", port: null });
@@ -187,8 +194,10 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
       case "loading":
         return heard.loading(data.share);
       case "ready":
+        logCaptions(`ready, ${since()} in`);
         return heard.ready();
       case "caption":
+        if (data.reading) logReading(data.line, data.reading, data.text);
         // Handed on just as the second worker stopped, it's read by nothing.
         if (data.whole && !second) return heard.said(data.line, data.text, true);
         if (data.whole) again.wait(data.line, data.text);
@@ -196,6 +205,7 @@ export function captioner(first: number, heard: CaptionerHeard): HuddleCaptioner
       case "spare":
         return startSecond();
       case "pace":
+        logCaptions(`pace: ${data.pace}, ${since()} in`);
         // The first to go when the computer has too much to do.
         if (data.pace !== "live") stopSecond("the computer has too much to do");
         if (data.pace === "behind") stop();

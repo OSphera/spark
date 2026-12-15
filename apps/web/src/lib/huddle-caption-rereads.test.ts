@@ -11,12 +11,21 @@ describe("The second reading of a huddle's captions", () => {
     again.wait(0, "By a solid spout");
     again.wait(1, "Hello");
     again.wait(2, "Goodbye");
-    again.read(0, "By ourselves");
-    again.read(1, null);
+    expect(again.read(0, "By ourselves")).toBe("better");
+    expect(again.read(1, null)).toBe("nothing");
     expect(settled.mock.calls).toEqual([[0, "By ourselves"], [1, "Hello"]]);
     vi.advanceTimersByTime(REREAD_WAIT_MS);
-    again.read(2, "Too late");
+    expect(again.read(2, "Too late")).toBe("late");
     expect(settled.mock.calls.slice(2)).toEqual([[2, "Goodbye"]]);
+  });
+
+  it("leaves the first where it's stuck, or says the same", () => {
+    const settled = vi.fn();
+    const again = rereads(settled);
+    again.wait(0, "the tool, the mirror");
+    again.wait(1, "Hello");
+    expect([again.read(0, "the tool, the mirror, the mirror, the mirror"), again.read(1, "Hello")]).toEqual(["stuck", "same"]);
+    expect(settled.mock.calls).toEqual([[0, "the tool, the mirror"], [1, "Hello"]]);
   });
 
   it("is given up for every phrase at once, in the order they were said, or forgotten", () => {
