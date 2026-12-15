@@ -1501,6 +1501,55 @@ describe("Single sign-on only", () => {
     expect(await count("password_resets")).toBe(0);
   });
 
+  it("leaves a password, and its person's sessions, be when it's turned on between checking a reset's code and saving the new one", async () => {
+    const { steward } = await setUpWithSteward();
+    // A steward with a password too, as a server that linked accounts may have.
+    const [reset, at, later] = ["the-code's-digest", new Date().toISOString(), new Date(Date.now() + 60_000).toISOString()];
+    await workspaceSql("UPDATE users SET password_digest = 'the old one' WHERE id = ?", steward.user.id);
+    await workspaceSql(
+      "INSERT INTO password_resets (user_id, code_digest, email_address, password_digest, created_at, expires_at) VALUES (?, ?, ?, 'the old one', ?, ?)",
+      ...[steward.user.id, reset, katherine.email!, at, later],
+    );
+    expect(await workspaceStub().beginPasswordReset(IP, katherine.email!, reset)).toBe("right");
+    expect((await makeOnly(steward)).status).toBe(200);
+    const answer = await workspaceStub().resetPasswordWithCode(katherine.email!, reset, "the new one", "a-session's-digest", { ip: IP, userAgent: null });
+    const [{ password_digest: password }] = (await workspaceSql("SELECT password_digest FROM users WHERE id = ?", steward.user.id)) as [{ password_digest: string }];
+    expect({ answer, password, stillSignedIn: await signsIn(steward) }).toEqual({ answer: "sso only", password: "the old one", stillSignedIn: true });
+  });
+
+  it("has the AI apps connected as someone wait while they have no way in, which no address reaches today in any case", async () => {
+    const { steward } = await setUpWithSteward();
+    const member = await joinAsGrace();
+    await workspaceSql("UPDATE accounts SET settings = json_set(settings, '$.outside_ai', json('true'))");
+    await readAgain();
+    const later = new Date(Date.now() + 86_400_000).toISOString();
+    const token = newSessionToken();
+    const connected = async ({ user }: Session, access: string) => {
+      await workspaceSql(
+        `INSERT INTO outside_connections (id, user_id, client_id, client_name, redirect_uri, scope, code_digest, code_challenge, code_expires_at, access_digest, access_expires_at, refresh_digest, refresh_expires_at, created_at)
+         VALUES (?1, ?1, 'app', 'App', 'https://app.example.com/', 'read', ?2, 'challenge', ?3, ?2, ?3, ?4, ?3, ?3)`,
+        ...[user.id, access, later, `${access}'s refresh`],
+      );
+      return access;
+    };
+    const [graces, stewards] = [await connected(member, await tokenDigest(token, "test-secret")), await connected(steward, "steward's")];
+    const letIn = async (access: string) => {
+      const found = await workspaceStub().outsideAccess(access);
+      return found !== null && found !== "off";
+    };
+    const statuses = async () => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const asked = [api("/mcp", { method: "POST", headers, body: "{}" }), api("/mcp", { headers }), ...["/oauth/token", "/oauth/register", "/oauth/revoke"].map((path) => api(path, { method: "POST", headers, body: "{}" })), api("/oauth/authorize", { headers })];
+      return new Set((await Promise.all(asked)).map(({ status }) => status));
+    };
+    expect([await letIn(graces), await letIn(stewards)]).toEqual([true, true]);
+    expect(await statuses()).toEqual(new Set([404]));
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect([await letIn(graces), await letIn(stewards)]).toEqual([false, true]);
+    expect(await workspaceStub().refreshOutside(`${graces}'s refresh`, "app", { accessDigest: "next", refreshDigest: "next's refresh" })).toBeNull();
+    expect(await statuses()).toEqual(new Set([404]));
+  });
+
   it("counts no session the provider didn't start, such as one a password was starting as it was turned on", async () => {
     const { administrator } = await setUpWithSsoOnly();
     const opened = { user: administrator.user, cookie: `${administrator.cookie.split("=")[0]}=${newSessionToken()}` };

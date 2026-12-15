@@ -3115,7 +3115,7 @@ const VOUCHED_FOR_THERE = `EXISTS (SELECT 1 FROM identities
       WHERE identities.user_id = owners.id AND identities.issuer = ?3 AND NOT (identities.refresh_token IS NULL AND identities.refresh_failing_since IS NOT NULL))`;
 
 /**
- * Whether the keys of the agents `owners` made wait, as they have no way in: while the provider refuses
+ * Whether the keys of the agents `owners` made, and the AI apps connected as them, wait, as they have no way in: while the provider refuses
  * them, unless they have a password, another way in. While single sign-on is the only way in, with the
  * provider whose issuer is ?3, which is null otherwise, a password isn't one, and they wait unless that
  * provider vouches for them. The one place that says so.
@@ -5516,6 +5516,11 @@ export class WorkspaceStore {
     const [bots, rooms] = (await this.db.batch([statement(ACTIVE_BOTS), statement(ACTIVE_BOTS_ROOMS)])) as [BotRow[], Array<BotRoom & { user_id: UserId }>];
     const roomsOf = Map.groupBy(rooms, (room) => room.user_id);
     return bots.map((row) => storedBot(row, (roomsOf.get(row.id) ?? []).map(({ id, name }) => ({ id, name }))));
+  }
+
+  /** Whether what acts as the person `userId` waits, as their agents' keys do (`HELD_ELSEWHERE`), by the provider `onlyIssuer`, as `activeBotKey` has it. */
+  async isHeldElsewhere(userId: UserId, onlyIssuer: string | null): Promise<boolean> {
+    return (await this.db.all(`SELECT 1 FROM users AS owners WHERE owners.id = ?1 AND ?2 IS NULL AND ${HELD_ELSEWHERE}`, userId, null, onlyIssuer)).length > 0;
   }
 
   /**

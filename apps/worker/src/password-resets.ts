@@ -100,6 +100,7 @@ export async function resetPasswordWithCode(request: Request, env: Env): Promise
   const token = newSessionToken();
   const passwordDigest = await passwordHasher(env).hash(reset.password);
   const user = await workspace(env).resetPasswordWithCode(reset.emailAddress, codeDigest, passwordDigest, await tokenDigest(token, env.SESSION_SECRET), client);
+  if (user === "sso only") return formAnswer({ error: SSO_SIGN_IN_NEEDED }, 403);
   if (user === "wrong") return codeWrong();
   if (user === null) return formAnswer({ user } satisfies PasswordResetDone, 200);
   return formAnswer({ user } satisfies PasswordResetDone, 201, sessionCookie(request, token));

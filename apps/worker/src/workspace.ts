@@ -1795,6 +1795,7 @@ export class Workspace extends DurableObject<Env> {
       }
       if (proof.redirectUri !== null && proof.redirectUri !== connection.redirectUri) return null;
       if (proof.resource !== null && connection.resource !== null && proof.resource !== connection.resource) return null;
+      if (await this.isHeldElsewhere(connection.userId)) return null;
       if (!(await provesChallenge(proof.verifier, connection.codeChallenge))) return null;
       const now = Date.now();
       // An app that says only now where it connects to has its tokens bound to that.
@@ -1819,9 +1820,16 @@ export class Workspace extends DurableObject<Env> {
         return null;
       }
       if (connection.clientId !== clientId || connection.refreshExpiresAt === null || connection.refreshExpiresAt <= new Date(now).toISOString()) return null;
+      if (await this.isHeldElsewhere(connection.userId)) return null;
       const rotated = await this.outside.rotate(connection.id, refreshDigest, outsideTokensAt(next, now), new Date(now).toISOString());
       return rotated ? { scope: connection.scope } : null;
     });
+  }
+
+  /** Whether the AI apps connected as `userId` wait, as their agents' keys do, while the single sign-on provider leaves them no way in. */
+  private async isHeldElsewhere(userId: UserId): Promise<boolean> {
+    const account = await this.joinableAccount();
+    return this.store.isHeldElsewhere(userId, account?.ssoOnly ? account.ssoOnlyIssuer : null);
   }
 
   /** Ends the connection of the AI app `clientId` one of whose tokens has the digest `tokenDigest`, if there is one, as the app asks when it's disconnected there. */
@@ -1838,7 +1846,7 @@ export class Workspace extends DurableObject<Env> {
     if (!(await this.outsideAi())) return "off";
     const now = Date.now();
     const connection = await this.outside.byAccess(accessDigest, new Date(now).toISOString());
-    if (!connection) return null;
+    if (!connection || (await this.isHeldElsewhere(connection.userId))) return null;
     if (connection.usedAt === null || Date.parse(connection.usedAt) <= now - OUTSIDE_USED_EVERY_MS) await this.outside.touch(connection.id, new Date(now).toISOString());
     return { connectionId: connection.id, userId: connection.userId, clientId: connection.clientId, clientName: connection.clientName, scopes: outsideScopesOf(connection.scope), resource: connection.resource };
   }
@@ -3289,20 +3297,25 @@ export class Workspace extends DurableObject<Env> {
    * Gives the person whose email address is exactly `emailAddress` the password `passwordDigest` is the
    * digest of, with the code whose digest is `codeDigest`, spending it, as `beginPasswordReset` found it,
    * and ends all their sessions, as `resetPassword` does. Then it signs this browser in as them, with the
-   * session `tokenDigest` names, answering who they are, or null when they're no longer let in. Answers "wrong" if the code stopped working
-   * once it was checked.
+   * session `tokenDigest` names, answering who they are, or null when they're no longer
+   * let in. Answers "wrong" if the code stopped working once it was checked, and "sso only", changing
+   * nothing, if single sign-on has become the only way in since.
    */
-  async resetPasswordWithCode(emailAddress: string, codeDigest: string, passwordDigest: string, tokenDigest: string, client: Client): Promise<Me | "wrong" | null> {
-    const userId = await this.closingSockets(async () => {
+  async resetPasswordWithCode(emailAddress: string, codeDigest: string, passwordDigest: string, tokenDigest: string, client: Client): Promise<Me | "wrong" | "sso only" | null> {
+    const holder = await this.closingSockets(async () => {
+      // It may have become the only way in while the Worker hashed the password, whose reset would end the
+      // provider's sessions too, and start none.
+      if (await this.signsInOnlyWithSso()) return "sso only" as const;
       // One at a time with the other changes, so nothing else resets the password between reading the
       // code and replacing it, which spends the code in the same transaction (`resetPassword`): a new
       // password that can't be saved leaves the code working, to try again.
       const holder = await this.store.passwordResetHolder(emailAddress, codeDigest, new Date().toISOString());
       if (holder !== null) await this.replacePassword(holder, passwordDigest);
-      return holder;
+      return holder === null ? null : { userId: holder };
     });
-    if (userId === null) return "wrong";
-    return this.startSession(userId, passwordDigest, null, tokenDigest, client);
+    if (holder === "sso only") return holder;
+    if (holder === null) return "wrong";
+    return this.startSession(holder.userId, passwordDigest, null, tokenDigest, client);
   }
 
   /**

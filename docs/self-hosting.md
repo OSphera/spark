@@ -560,7 +560,9 @@ pnpm exec wrangler secret delete SSO_ONLY
 `pnpm run deploy` uploads the secret when its environment has it, and the Preview workflow passes a
 repository secret of the same name through. No other value does anything. Single sign-on only is also
 off while there's no provider to sign in with, or the deployment's secrets give one with another
-issuer, and on again once its own is back.
+issuer, and on again once its own is back, such as when `SSO_ISSUER` is changed and later changed back,
+unless an administrator has saved the card in between. To keep it off then, set `SSO_ONLY` to `off`
+before changing the issuer back.
 
 Spark's desktop app can't sign in with the provider yet, as above, so while this is on people use Spark
 in a browser.
