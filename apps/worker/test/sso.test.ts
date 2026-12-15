@@ -787,6 +787,63 @@ describe("Back-channel logout", () => {
   });
 });
 
+describe("A sign-in link", () => {
+  /** The session of whoever the sign-in link `transferId` signs in, from another browser. */
+  async function opened(transferId: string): Promise<string> {
+    const answer = await api("/api/session/transfers", { method: "POST", body: JSON.stringify({ transferId }) });
+    expect(answer.status, await answer.clone().text()).toBe(201);
+    return cookieOf(answer);
+  }
+
+  /** A session of `session`'s person's own, from the sign-in link it shows on their profile. */
+  async function throughLink(session: Session): Promise<Session> {
+    const { transferId } = (await (await api("/api/users/me/profile", { headers: as(session) })).json()) as ProfileAnswer;
+    return { user: session.user, cookie: await opened(transferId) };
+  }
+
+  /** Has the provider refuse Katherine's refresh token, as once she's removed there, and the Workspace ask it. */
+  async function removeThere(): Promise<void> {
+    provider.revoked.add(katherine.sub);
+    await workspaceSql("UPDATE identities SET refresh_due_at = ?", Date.now() - 1);
+    expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
+  }
+
+  const logOutThere = async (claims: Record<string, unknown>) => {
+    const token = await signed(firstKey, { iss: ISSUER, aud: CLIENT_ID, iat: now() + 1, jti: random(), events: { [BACKCHANNEL_LOGOUT]: {} }, ...claims }, { typ: "logout+jwt" });
+    const body = new URLSearchParams({ logout_token: token }).toString();
+    expect((await api(SSO_LOGOUT_PATH, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body })).status).toBe(200);
+  };
+
+  it.each([
+    ["the provider no longer takes the account's refresh token", () => removeThere()],
+    ["the provider logs the account out", () => logOutThere({ sub: katherine.sub })],
+    ["the provider logs its session out", () => logOutThere({ sid: "provider-session-1" })],
+  ])("from a session single sign-on signed in, and one from that, end with it once %s", async (_, end) => {
+    const administrator = await setUpWithSso();
+    const first = await ssoSession(katherine);
+    const second = await throughLink(first);
+    const third = await throughLink(second);
+    expect([await signsIn(first), await signsIn(second), await signsIn(third)]).toEqual([true, true, true]);
+    await end();
+    expect([await signsIn(first), await signsIn(second), await signsIn(third), await signsIn(administrator)]).toEqual([false, false, false, true]);
+  });
+
+  it("an administrator shows of someone signs them in by the administrator's word, whatever the provider says after", async () => {
+    const administrator = await setUpWithSso();
+    const first = await ssoSession(katherine);
+    const shown = (await (await api(`/api/users/${first.user.id}`, { headers: as(administrator) })).json()) as { transferId: string };
+    const given = { user: first.user, cookie: await opened(shown.transferId) };
+    await removeThere();
+    expect([await signsIn(first), await signsIn(given)]).toEqual([false, true]);
+  });
+
+  it("from a session a password signed in has nothing to do with the provider", async () => {
+    await setUpWithSso();
+    await throughLink(await joinAsGrace());
+    expect(await workspaceSql("SELECT DISTINCT identity_issuer, identity_sid FROM sessions")).toEqual([{ identity_issuer: null, identity_sid: null }]);
+  });
+});
+
 describe("Checking accounts with their refresh tokens", () => {
   const refreshed = () => workspaceSql("SELECT refresh_token, refresh_due_at FROM identities") as Promise<Array<{ refresh_token: string | null; refresh_due_at: number | null }>>;
   const due = () => workspaceSql("UPDATE identities SET refresh_due_at = ?", Date.now() - 1);

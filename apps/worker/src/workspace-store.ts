@@ -1057,13 +1057,16 @@ const loggingOut = (loggedOut: string) => ({
  * The same, for someone signing in with a sign-in link, unless they're no longer active, or are a guest
  * while ?7 says guests can't stay signed in, or the session ?8 names, which showed the link at ?9, has
  * ended, has ended the links it showed until after then (`EndedByPassword`), is a guest's while ?7 says
- * that, or is neither theirs nor an active administrator's.
+ * that, or is neither theirs nor an active administrator's. One their own session showed is the same
+ * account's elsewhere, if it was signed in with one, so that what ends the first there ends this one too.
  */
-const INSERT_TRANSFERRED_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_address, user_agent, last_active_at, created_at, updated_at)
-  SELECT ?1, id, ?2, ?3, ?4, ?5, ?5, ?5 FROM users WHERE id = ?6 AND status = ${ACTIVE} AND (guest = 0 OR ?7 = 1)
-    AND EXISTS (SELECT 1 FROM sessions AS showing JOIN users AS shower ON shower.id = showing.user_id
-      WHERE showing.id = ?8 AND showing.transfers_since <= ?9 AND shower.status = ${ACTIVE} AND (shower.guest = 0 OR ?7 = 1)
-        AND (shower.id = users.id OR shower.role = ${ADMINISTRATOR}))`;
+const INSERT_TRANSFERRED_SESSION = `INSERT INTO sessions (id, user_id, token_digest, ip_address, user_agent, last_active_at, created_at, updated_at, identity_issuer, identity_sid)
+  SELECT ?1, users.id, ?2, ?3, ?4, ?5, ?5, ?5,
+    CASE WHEN shower.id = users.id THEN showing.identity_issuer END, CASE WHEN shower.id = users.id THEN showing.identity_sid END
+  FROM users JOIN sessions AS showing ON showing.id = ?8 JOIN users AS shower ON shower.id = showing.user_id
+  WHERE users.id = ?6 AND users.status = ${ACTIVE} AND (users.guest = 0 OR ?7 = 1)
+    AND showing.transfers_since <= ?9 AND shower.status = ${ACTIVE} AND (shower.guest = 0 OR ?7 = 1)
+    AND (shower.id = users.id OR shower.role = ${ADMINISTRATOR})`;
 
 /** The session a token's digest names, if its person is still active. */
 const SESSION = `SELECT sessions.id AS session_id, sessions.last_active_at, users.id AS user_id, users.name,
