@@ -4803,9 +4803,9 @@ export class WorkspaceStore {
   }
 
   /**
-   * When the outbox's next revocation, purge, reindex, change of who can read a room, picture deletion,
-   * membership check or refresh is due, if any is waiting, leaving out the purges waiting on their rooms'
-   * revocations, which are due no sooner.
+   * When the outbox's next revocation, purge, reindex, change of who can read a room, picture deletion
+   * or single sign-on refresh is due, if any is waiting, leaving out the purges waiting on their rooms'
+   * revocations, which are due no sooner, and what Ember's Memberful left waiting, which nothing here does.
    */
   async nextDeliveryDue(): Promise<number | null> {
     const [row] = await this.db.all<{
@@ -4814,15 +4814,13 @@ export class WorkspaceStore {
       reindex: number | null;
       readers: number | null;
       picture: number | null;
-      membership: number | null;
-      catchUp: number | null;
       refresh: number | null;
     }>(
       `SELECT (SELECT min(due_at) FROM pending_revocations) AS revocation, (${NEXT_PURGE_DUE}) AS purge, (SELECT min(due_at) FROM pending_reindexes) AS reindex,
-        (SELECT min(due_at) FROM pending_readers) AS readers, (SELECT min(due_at) FROM pending_picture_deletions) AS picture, (SELECT min(due_at) FROM membership_checks) AS membership,
-        (SELECT min(due_at) FROM membership_catch_ups) AS catchUp, (SELECT min(refresh_due_at) FROM identities) AS refresh`,
+        (SELECT min(due_at) FROM pending_readers) AS readers, (SELECT min(due_at) FROM pending_picture_deletions) AS picture,
+        (SELECT min(refresh_due_at) FROM identities) AS refresh`,
     );
-    const due = [row?.revocation, row?.purge, row?.reindex, row?.readers, row?.picture, row?.membership, row?.catchUp, row?.refresh].filter((time) => typeof time === "number");
+    const due = [row?.revocation, row?.purge, row?.reindex, row?.readers, row?.picture, row?.refresh].filter((time) => typeof time === "number");
     return due.length > 0 ? Math.min(...due) : null;
   }
 

@@ -29,6 +29,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockIn
 import { toBase64url } from "../src/encoding";
 import { forgetProviders } from "../src/oidc";
 import { SSO_GIVE_UP_MS, type Workspace } from "../src/workspace";
+import type { WorkspaceStore } from "../src/workspace-store";
 import { api, apiWith, cookieOf, freshDeploy, origin, shown, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
 
 // Single sign-on against a fake OpenID Connect provider, which signs its tokens with keys made for the
@@ -1056,6 +1057,15 @@ describe("Checking accounts with their refresh tokens", () => {
     await due();
     expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
     expect(await statusOf(administrator, session.user.id)).toBe("suspended");
+  });
+
+  it("never wakes for the checks a deployment's Memberful left waiting, which nothing does anymore", async () => {
+    await setUp();
+    await workspaceSql("INSERT INTO membership_checks (issuer, subject, queued_at, due_at) VALUES ('https://club.example.com', '7', 1, 1)");
+    await workspaceSql("INSERT INTO membership_catch_ups (issuer, due_at) VALUES ('https://club.example.com', 1)");
+    const next = await runInDurableObject(workspaceStub(), (workspace: Workspace) => (workspace as unknown as { store: WorkspaceStore }).store.nextDeliveryDue());
+    // Either would be due since long ago, so the alarm would set itself again as soon as it ran, for good.
+    expect(next).not.toBe(1);
   });
 
   it("stops asking a provider that hasn't answered for a day, ending the account's sessions without suspending anyone", async () => {
