@@ -1996,15 +1996,30 @@ describe("Connecting an existing account to single sign-on", () => {
     expect(locationOf(adminDone)).toBe(backToProfile("connected"));
   });
 
-  it("refuses a connect callback if the provider's rules changed mid-flight", async () => {
+  it("refuses a connect callback if the provider's rules change before or while the provider answers", async () => {
     const administrator = await setUpWithSso();
     const graceSession = await joinAsGrace();
     provider.signingIn = gracesAccount;
-    const inFlight = await startConnect(graceSession);
 
-    // Admin tightens allowedGroups while Grace is at the provider.
-    expect((await saveSso(administrator, { allowedGroups: ["board"] })).status).toBe(200);
-    const stale = await callback(inFlight.params, `${graceSession.cookie}; ${inFlight.cookie}`);
+    // Admin tightens allowedGroups while Grace is at the provider (before the callback runs):
+    // callback reads the tighter rules and refuses on membership.
+    const beforeCallback = await startConnect(graceSession);
+    expect((await saveSso(administrator, { allowedGroups: "board" })).status).toBe(200);
+    const tightened = await callback(beforeCallback.params, `${graceSession.cookie}; ${beforeCallback.cookie}`);
+    expect(tightened.status).toBe(302);
+    expect(locationOf(tightened)).toBe(backToProfile("membership"));
+    expect(await identities()).toEqual([]);
+
+    // Reset to open rules, then tighten allowedGroups mid-token-exchange so signInOutdated catches it.
+    expect((await saveSso(administrator, { allowedGroups: "" })).status).toBe(200);
+    let answer!: () => void;
+    provider.exchanging = new Promise((resolve) => (answer = resolve));
+    const inFlight = await startConnect(graceSession);
+    const connecting = callback(inFlight.params, `${graceSession.cookie}; ${inFlight.cookie}`);
+    await vi.waitFor(() => expect(tokenRequests().length).toBeGreaterThanOrEqual(2));
+    expect((await saveSso(administrator, { allowedGroups: "board" })).status).toBe(200);
+    answer();
+    const stale = await connecting;
     expect(stale.status).toBe(302);
     expect(locationOf(stale)).toBe(backToProfile("failed"));
     expect(await identities()).toEqual([]);
