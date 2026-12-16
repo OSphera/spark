@@ -1135,6 +1135,9 @@ const TAKEN_EMAIL_ADDRESSES = `SELECT lower(email_address) AS email_address FROM
 const LINKED_PEOPLE = `SELECT identities.subject, users.id, users.status, NOT ${NEEDS_NO_MEMBERSHIP} AS membership_needed, identities.checked_at
   FROM identities JOIN users ON users.id = identities.user_id WHERE identities.issuer = ?1 AND identities.subject IN (SELECT value FROM json_each(?2))`;
 
+/** Whether active person ?1 needs a single sign-on provider's allowed group to stay active (`NEEDS_NO_MEMBERSHIP`). */
+const NEEDS_MEMBERSHIP = `SELECT NOT ${NEEDS_NO_MEMBERSHIP} AS membership_needed FROM users WHERE id = ? AND status = ${ACTIVE}`;
+
 /**
  * Records that the memberships of the accounts at issuer ?1 with the subjects ?2, a JSON array, were read
  * at ?3, lapsed if ?4 is 1, unless they were since. A read at the same moment as one before, as linking an
@@ -4285,6 +4288,60 @@ export class WorkspaceStore {
     ]);
     const [row] = results.at(-1) as SessionRow[];
     return row ? storedSession(row) : null;
+  }
+
+  /** Whether active person `userId` needs a single sign-on provider's allowed group to stay active, or null if they're not active. */
+  async needsMembership(userId: UserId): Promise<boolean | null> {
+    const [row] = await this.db.all<{ membership_needed: number }>(NEEDS_MEMBERSHIP, userId);
+    return row ? row.membership_needed === 1 : null;
+  }
+
+  /**
+   * Connects an existing active person `userId` to `account`, an account at the single sign-on provider,
+   * without changing their name, username, email address, password or sessions, keeping any refresh token
+   * `kept` has as grant `grantId`. The table's unique constraints refuse linking an account already held by
+   * someone else or giving one person a second account at the same issuer, rolling back the whole batch.
+   */
+  async linkAccount(
+    userId: UserId,
+    account: LinkedAccount,
+    checkedAt: number,
+    lapsed: boolean,
+    now: string,
+    grantId: string,
+    kept: SignInKept,
+  ): Promise<void> {
+    await this.db.batch([
+      ...MOVING_GRANTS,
+      statement(
+        `INSERT INTO identities (issuer, subject, user_id, checked_at, created_at, updated_at, name, email_address, via, lapsed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        account.issuer,
+        account.subject,
+        userId,
+        checkedAt,
+        now,
+        now,
+        account.name,
+        account.emailAddress,
+        "sso",
+        lapsed ? 1 : 0,
+      ),
+      ...this.keepingGrant(grantId, account, kept),
+      statement(FORGET_REFUSALS, userId),
+    ]);
+  }
+
+  /**
+   * Refreshes an already-linked account `account` belonging to `userId` after they connect it again,
+   * keeping what the account says of itself now and any refresh token `kept` has as grant `grantId`.
+   */
+  async refreshConnectedAccount(userId: UserId, account: LinkedAccount, now: string, grantId: string, kept: SignInKept): Promise<void> {
+    await this.db.batch([
+      ...MOVING_GRANTS,
+      ...this.keepingGrant(grantId, account, kept),
+      statement(REFRESH_IDENTITY, account.issuer, account.subject, account.name, account.emailAddress, now),
+      statement(FORGET_REFUSALS, userId),
+    ]);
   }
 
   /** The statement that keeps the refresh token `kept` has for `account`, if it has one, as the grant of the session `sessionId`, to ask the provider with when it's due, or else has the one kept from its session there asked about again. */

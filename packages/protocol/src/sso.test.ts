@@ -9,6 +9,7 @@ import {
   parseSsoSetup,
   SCOPES_REFUSED,
   SSO_NAME_REFUSED,
+  ssoConnectOutcomeOf,
   ssoProblemOf,
   ssoSignInPath,
 } from "./sso.ts";
@@ -54,11 +55,16 @@ describe("parseSsoSetup", () => {
 });
 
 describe("sign-in addresses and problems", () => {
-  it("names the page to come back to, and reads only the problems it knows", () => {
+  it("names the page to come back to, and reads only the problems and connect outcomes it knows", () => {
     expect(ssoSignInPath(null)).toBe("/auth/sso");
     expect(ssoSignInPath("/rooms/abc?x=1")).toBe("/auth/sso?return_to=%2Frooms%2Fabc%3Fx%3D1");
     expect(ssoProblemOf("membership")).toBe("membership");
     expect(ssoProblemOf("toString")).toBeNull();
     expect(ssoProblemOf(null)).toBeNull();
+    expect(ssoConnectOutcomeOf("connected")).toBe("connected");
+    expect(ssoConnectOutcomeOf("taken")).toBe("taken");
+    expect(ssoConnectOutcomeOf("already_connected")).toBe("already_connected");
+    expect(ssoConnectOutcomeOf("toString")).toBeNull();
+    expect(ssoConnectOutcomeOf(null)).toBeNull();
   });
 });

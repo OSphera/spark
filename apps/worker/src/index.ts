@@ -85,7 +85,7 @@ import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
 import { parseHuddleSoundChanges, type HuddleSoundsChanged, type PastHuddles } from "@ember/protocol/huddles";
 import { agentDirectRefused } from "@ember/protocol/personal-agents";
 import { parseNewReport, parseReportHandling, type HandledReports, type Reports } from "@ember/protocol/reports";
-import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_LOGOUT_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
+import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_CONNECT_PATH, SSO_LOGOUT_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
 import { mentionPromptItem, specialMentionPromptItem, type SpecialMention } from "@ember/richtext";
 import { isAccountLogoPath, showAccountLogo, storeLogo } from "./account-logo";
 import {
@@ -126,7 +126,7 @@ import { addressRefusal, answerProbe, deployedAddressOf, lookUpDns, originFor, p
 import { redirectToHttps, requiresHttps, withHeaders } from "./headers";
 import { health, isUpPath, up } from "./health";
 import { forgetHuddleRelay, forgetHuddles, saveHuddleRelay, saveHuddles } from "./huddles/settings";
-import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoRefusal, startSsoSignIn } from "./sso";
+import { finishSsoSignIn, forgetSso, saveSso, ssoBackchannelLogout, ssoRefusal, startSsoConnect, startSsoSignIn } from "./sso";
 import { invite, lookUpEmailLink, resendInvitation, revokeInvitation } from "./invitations";
 import { askForEmailLink, emailSignUpPage, invitationPage, join, joinCodeOf, joinPage, joinWithEmailLink, signUp, signUpPage } from "./join";
 import { checkResendApiKey } from "./mail";
@@ -1353,6 +1353,7 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/sidebar/order" && request.method === "PUT") return () => setFavoriteOrder(request, env);
   if (pathname === "/api/users/me/profile" && request.method === "GET") return () => profile(request, env);
   if (pathname === "/api/users/me/profile" && request.method === "PATCH") return () => changeProfile(request, env);
+  if (pathname === SSO_CONNECT_PATH && request.method === "POST") return () => startSsoConnect(request, env);
   if (pathname === "/api/users/me" && request.method === "DELETE") return () => deleteAccount(request, env);
   if (pathname === "/api/users/me/huddle-sounds" && request.method === "PATCH") return () => changeHuddleSounds(request, env);
   if (pathname === "/api/users/me/gifs" && request.method === "PATCH") return () => changePlayGifs(request, env);

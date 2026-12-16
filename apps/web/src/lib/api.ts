@@ -134,7 +134,7 @@ import type { OutsideAiSettings, OutsideAnswer, OutsideAnswered, OutsideAsk, Out
 import type { HandledReports, NewReport, Report, ReportHandling, ReportOutcome, Reports } from "@ember/protocol/reports";
 import type { RoomOwners, RoomOwnersChange } from "@ember/protocol/room-owners";
 import type { CommunityServices } from "@ember/protocol/services";
-import { SSO_SETTINGS_PATH, type SsoForgotten, type SsoSaved, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
+import { SSO_CONNECT_PATH, SSO_SETTINGS_PATH, type SsoConnectStarted, type SsoForgotten, type SsoSaved, type SsoSettings, type SsoSetup } from "@ember/protocol/sso";
 import type { LogoVariants } from "@/lib/previews";
 
 // The session lives in an HttpOnly cookie, which the browser sends with every request and socket,
@@ -654,6 +654,14 @@ export async function saveSso(setup: SsoSetup): Promise<SsoSettings> {
  */
 export async function forgetSso(): Promise<SsoSettings | null> {
   return (await request<SsoForgotten>(SSO_SETTINGS_PATH, { method: "DELETE" })).sso;
+}
+
+/**
+ * Starts connecting the signed-in member's existing account to an account at the workspace's single
+ * sign-on provider, setting the state cookie and answering the provider's authorization URL to open.
+ */
+export async function startSsoConnect(): Promise<SsoConnectStarted> {
+  return request<SsoConnectStarted>(SSO_CONNECT_PATH, { method: "POST" });
 }
 
 /**

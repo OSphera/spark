@@ -129,6 +129,7 @@ import {
 import { blockedWordsCheck, type BlockedWordsCheck } from "@ember/protocol/blocked-words";
 import { hearsAllHuddleSounds, type HuddleSoundChanges, type HuddleSounds, type PastHuddle } from "@ember/protocol/huddles";
 import type { HandledReports, NewReport, ReportOutcome, Reports, ReportSubject } from "@ember/protocol/reports";
+import type { ProfileSso, SsoConnectOutcome } from "@ember/protocol/sso";
 import { PRIVATE_ROOM_NAME, type MentionRoom } from "@ember/richtext";
 import type { Gateway } from "./assistant/gateway";
 import { modelsFileUrlOf, type KeptModelsFile, type KeptWorkersAiModels } from "./assistant/offered";
@@ -2917,6 +2918,68 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
+   * Whether `credentials` signs in an active non-guest member who can start connecting their account to
+   * the workspace's single sign-on provider: their user id, workspace account, provider, and whether
+   * they're already connected to it; "guest" for a guest; "unavailable" while no provider is set up;
+   * null without a valid session.
+   */
+  async canConnectSso(
+    credentials: Credentials,
+  ): Promise<{ userId: UserId; customDomain: string | null; provider: SsoProvider; connected: boolean } | "guest" | "unavailable" | null> {
+    const session = await this.session(credentials);
+    if (!session) return null;
+    if (session.guest) return "guest";
+    const [account, provider, own] = await Promise.all([this.joinableAccount(), this.ssoProvider(), this.store.ownProfile(session.user.id)]);
+    if (!account || !provider) return "unavailable";
+    const connected = own?.accounts.some(({ issuer }) => issuer === provider.issuer) ?? false;
+    return { userId: session.user.id, customDomain: account.customDomain, provider, connected };
+  }
+
+  /**
+   * Connects the existing account signed in by `credentials` (which must still be `expectedUserId`) to
+   * `member` at the single sign-on provider `issuer`, as read at `readAt`, keeping any refresh token
+   * `kept` has. Never overwrites the person's existing name, username, email address, password, role or
+   * sessions, never steals an identity already linked to someone else ("taken"), and never attaches a
+   * second subject at the same issuer ("already_connected"). Re-connecting the exact same subject is
+   * idempotent once membership checks out. One change at a time with sign-ins, refreshes and provider
+   * changes.
+   */
+  async connectElsewhere(
+    credentials: Credentials,
+    expectedUserId: UserId,
+    issuer: string,
+    member: MemberElsewhere,
+    readAt: number,
+    kept: SignInKept,
+  ): Promise<SsoConnectOutcome | "signed_out"> {
+    return this.closingSockets(async () => {
+      const session = await this.session(credentials);
+      if (!session) return "signed_out";
+      if (session.guest || session.user.id !== expectedUserId) return "failed";
+      if (await this.signInOutdated(issuer, member)) return "failed";
+      const linked = await this.store.linkedPerson(issuer, member.id);
+      if (linked) {
+        if (linked.userId !== session.user.id) return "taken";
+        await this.keepChecking(kept);
+        if (linked.status === "deactivated" || linked.status === "banned") return "refused";
+        const status = await this.settleMembership(issuer, member.id, linked, member.subscribed, readAt);
+        if (status !== "active") return "membership";
+        await this.store.refreshConnectedAccount(session.user.id, linkedAccountOf(issuer, member), new Date().toISOString(), sortableId(), kept);
+        this.linkedSites.add(issuer);
+        return "connected";
+      }
+      const [own, needsMembership] = await Promise.all([this.store.ownProfile(session.user.id), this.store.needsMembership(session.user.id)]);
+      if (!own || needsMembership === null) return "refused";
+      if (own.accounts.some(({ issuer: at, subject }) => at === issuer && subject !== member.id)) return "already_connected";
+      if (!member.subscribed && needsMembership) return "membership";
+      await this.store.linkAccount(session.user.id, linkedAccountOf(issuer, member), readAt, !member.subscribed, new Date().toISOString(), sortableId(), kept);
+      this.linkedSites.add(issuer);
+      await this.keepChecking(kept);
+      return "connected";
+    });
+  }
+
+  /**
    * Whether the provider has changed since the Worker signed `member` in at `issuer` with it: another
    * provider, or none, in place of the one it asked, or a card that lets in other people than the one
    * whether `member` is let in went by, as one for another app at the provider does, which the ID token
@@ -5495,16 +5558,23 @@ export class Workspace extends DurableObject<Env> {
   /** `person`'s profile, as their own profile page shows it to their `session`. */
   private async yourProfile(person: OwnProfileEntry, session: StoredSession): Promise<YourProfile> {
     const { name, username, emailAddress, bio, avatar, password } = person;
-    const [{ avatarUrl }, account] = await Promise.all([this.directoryUser(person), this.joinableAccount()]);
+    const [{ avatarUrl }, account, ssoProvider] = await Promise.all([
+      this.directoryUser(person),
+      this.joinableAccount(),
+      session.guest ? null : this.ssoProvider(),
+    ]);
     const [apps, outsideAi, agents] = await Promise.all([
       this.yourApps(person.id, session.guest, account),
       this.yourOutsideAi(person.id, session.guest, account),
       session.guest ? null : this.agentsOf(person.id),
     ]);
     const shown = agents && (agents.limit > 0 || agents.agents.length > 0) ? { agents } : {};
+    const shownSso = ssoProvider
+      ? { sso: { name: ssoProvider.name, connected: person.accounts.some(({ issuer }) => issuer === ssoProvider.issuer) } satisfies ProfileSso }
+      : {};
     return {
       transfer: { userId: person.id, sessionId: session.id, shownAt: Date.now() },
-      profile: { name, username, emailAddress, bio, avatarUrl, avatar: avatar !== null, password, assistant: yourAssistantOf(account, person.picks), apps, outsideAi, ...shown },
+      profile: { name, username, emailAddress, bio, avatarUrl, avatar: avatar !== null, password, assistant: yourAssistantOf(account, person.picks), apps, outsideAi, ...shown, ...shownSso },
     };
   }
 

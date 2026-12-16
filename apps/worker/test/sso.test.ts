@@ -1,4 +1,5 @@
 import {
+  PROFILE_PATH,
   type AccountSettings,
   type Bootstrap,
   type Directory,
@@ -19,11 +20,14 @@ import {
   CLIENT_SECRET_REFUSED,
   PASSWORD_WITH_SSO,
   SSO_CALLBACK_PATH,
+  SSO_CONNECT_OUTCOMES,
+  SSO_CONNECT_PATH,
   SSO_FORBIDDEN,
   SSO_LOGOUT_PATH,
   SSO_SETTINGS_PATH,
   SSO_SETUP_NEEDED,
   ssoSignInPath,
+  type SsoConnectStarted,
   type SsoSaved,
   type SsoSettings,
 } from "@ember/protocol/sso";
@@ -1855,5 +1859,154 @@ describe("Someone signed in on more than one device", () => {
     await check();
     expect(await signedIn(...before, since)).toEqual([false, false, true]);
     expect(await refusedSince()).toBeNull();
+  });
+});
+
+describe("Connecting an existing account to single sign-on", () => {
+  const backToProfile = (outcome: string) => `${origin}${PROFILE_PATH}?sso_connect=${outcome}`;
+
+  async function startConnect(session: Session): Promise<{ params: Record<string, string>; cookie: string }> {
+    const started = await api(SSO_CONNECT_PATH, { method: "POST", headers: as(session) });
+    expect(started.status, await started.clone().text()).toBe(200);
+    expect(started.headers.get("Cache-Control")).toBe("no-store");
+    const { location } = (await started.json()) as SsoConnectStarted;
+    const state = new URL(location).searchParams.get("state")!;
+    return { params: { code: provider.authorize(location), state, iss: ISSUER }, cookie: cookieOf(started) };
+  }
+
+  async function connectAccount(session: Session, person: Person = provider.signingIn): Promise<Response> {
+    provider.signingIn = person;
+    const { params, cookie } = await startConnect(session);
+    return callback(params, `${session.cookie}; ${cookie}`);
+  }
+
+  it("connects an existing member's account without altering it, lets them sign in with SSO even while ssoJoin is off, and shows connected on their profile", async () => {
+    const administrator = await setUp();
+    const graceSession = await joinAsGrace();
+    expect((await profileOf(graceSession)).sso).toBeUndefined();
+
+    // Set up the provider with joining off (`ssoJoin: false`): existing members can still connect.
+    expect((await saveSso(administrator)).status).toBe(200);
+    expect((await bootstrap()).signInWithSso).toBeNull();
+    expect((await profileOf(graceSession)).sso).toEqual({ name: "Acme", connected: false });
+
+    const done = await connectAccount(graceSession, gracesAccount);
+    expect(done.status).toBe(302);
+    expect(locationOf(done)).toBe(backToProfile("connected"));
+    expect(done.headers.getSetCookie().some((c) => c.includes("sso_state=") && c.includes("Max-Age=0"))).toBe(true);
+
+    // Existing profile fields and password stay intact; profile now shows connected; sign-in page now offers SSO.
+    const after = await profileOf(graceSession);
+    expect(after.name).toBe(grace.name);
+    expect(after.emailAddress).toBe(grace.emailAddress);
+    expect(after.password).toBe(true);
+    expect(after.sso).toEqual({ name: "Acme", connected: true });
+    expect((await bootstrap()).signInWithSso).toBe("Acme");
+    expect(await identities()).toEqual([{ issuer: ISSUER, subject: gracesAccount.sub, user_id: graceSession.user.id }]);
+
+    // Grace can now sign in via SSO into the same existing account, without creating a duplicate user.
+    const usersBefore = await count("users");
+    const signedIn = await signInWithSso(gracesAccount);
+    expect((await signedInAs(signedIn)).id).toBe(graceSession.user.id);
+    expect(await count("users")).toBe(usersBefore);
+  });
+
+  it("refuses connecting an account at the provider that is already linked to someone else here", async () => {
+    const administrator = await setUpWithSso();
+    const graceSession = await joinAsGrace();
+    expect(locationOf(await connectAccount(administrator, katherine))).toBe(backToProfile("connected"));
+
+    const stolen = await connectAccount(graceSession, katherine);
+    expect(stolen.status).toBe(302);
+    expect(locationOf(stolen)).toBe(backToProfile("taken"));
+    expect(await identities()).toEqual([{ issuer: ISSUER, subject: katherine.sub, user_id: administrator.user.id }]);
+  });
+
+  it("refuses connecting a second account at the same provider, both before leaving and on a racing callback, while re-connecting the same subject is idempotent", async () => {
+    const administrator = await setUpWithSso();
+    const graceSession = await joinAsGrace();
+
+    // Two tabs start Connect before either finishes.
+    provider.signingIn = gracesAccount;
+    const first = await startConnect(graceSession);
+    provider.signingIn = katherine;
+    const secondDifferent = await startConnect(graceSession);
+    provider.signingIn = gracesAccount;
+    const secondSame = await startConnect(graceSession);
+
+    expect(locationOf(await callback(first.params, `${graceSession.cookie}; ${first.cookie}`))).toBe(backToProfile("connected"));
+    // Once connected, starting again is refused cleanly at the API boundary.
+    const again = await api(SSO_CONNECT_PATH, { method: "POST", headers: as(graceSession) });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: SSO_CONNECT_OUTCOMES.already_connected });
+    // A racing callback with a different subject is refused without replacing the link.
+    expect(locationOf(await callback(secondDifferent.params, `${graceSession.cookie}; ${secondDifferent.cookie}`))).toBe(backToProfile("already_connected"));
+    // A racing callback with the exact same subject succeeds idempotently.
+    expect(locationOf(await callback(secondSame.params, `${graceSession.cookie}; ${secondSame.cookie}`))).toBe(backToProfile("connected"));
+    expect(await identities()).toEqual([{ issuer: ISSUER, subject: gracesAccount.sub, user_id: graceSession.user.id }]);
+  });
+
+  it("refuses a callback when the browser signed out or switched to another user mid-flight", async () => {
+    const administrator = await setUpWithSso();
+    const graceSession = await joinAsGrace();
+
+    provider.signingIn = gracesAccount;
+    const forGrace = await startConnect(graceSession);
+    // Callback arrives with Ada's session instead of Grace's: never links to Ada or Grace.
+    const swapped = await callback(forGrace.params, `${administrator.cookie}; ${forGrace.cookie}`);
+    expect(swapped.status).toBe(302);
+    expect(locationOf(swapped)).toBe(backToProfile("failed"));
+    expect(await identities()).toEqual([]);
+
+    // Callback arrives signed out: sends back to sign in, links nothing.
+    const signedOut = await startConnect(graceSession);
+    const noSession = await callback(signedOut.params, signedOut.cookie);
+    expect(noSession.status).toBe(302);
+    expect(locationOf(noSession)).toBe(backToSignIn("failed"));
+    expect(await identities()).toEqual([]);
+  });
+
+  it("refuses cross-site POSTs, unauthenticated POSTs, cancelled callbacks, and members outside allowedGroups", async () => {
+    const administrator = await setUpWithSso({ allowedGroups: ["staff"] });
+    const graceSession = await joinAsGrace();
+
+    // Unauthenticated POST is refused.
+    expect((await api(SSO_CONNECT_PATH, { method: "POST" })).status).toBe(401);
+    // Cross-site POST is refused by /api/*'s CSRF guard.
+    const crossSite = await api(SSO_CONNECT_PATH, { method: "POST", headers: { ...as(graceSession), Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" } });
+    expect(crossSite.status).toBe(422);
+
+    // Cancelled callback returns to profile with failed, not sign-in.
+    provider.signingIn = gracesAccount;
+    const cancelled = await startConnect(graceSession);
+    const cancelAnswer = await callback({ state: cancelled.params.state!, error: "access_denied" }, `${graceSession.cookie}; ${cancelled.cookie}`);
+    expect(cancelAnswer.status).toBe(302);
+    expect(locationOf(cancelAnswer)).toBe(backToProfile("failed"));
+    expect(await identities()).toEqual([]);
+
+    // Non-admin non-invited member whose provider account is outside allowedGroups is refused.
+    const outside = await connectAccount(graceSession, dorothy);
+    expect(outside.status).toBe(302);
+    expect(locationOf(outside)).toBe(backToProfile("membership"));
+    expect(await identities()).toEqual([]);
+
+    // An administrator can connect regardless of allowedGroups, matching sign-in rules.
+    const adminDone = await connectAccount(administrator, dorothy);
+    expect(adminDone.status).toBe(302);
+    expect(locationOf(adminDone)).toBe(backToProfile("connected"));
+  });
+
+  it("refuses a connect callback if the provider's rules changed mid-flight", async () => {
+    const administrator = await setUpWithSso();
+    const graceSession = await joinAsGrace();
+    provider.signingIn = gracesAccount;
+    const inFlight = await startConnect(graceSession);
+
+    // Admin tightens allowedGroups while Grace is at the provider.
+    expect((await saveSso(administrator, { allowedGroups: ["board"] })).status).toBe(200);
+    const stale = await callback(inFlight.params, `${graceSession.cookie}; ${inFlight.cookie}`);
+    expect(stale.status).toBe(302);
+    expect(locationOf(stale)).toBe(backToProfile("failed"));
+    expect(await identities()).toEqual([]);
   });
 });

@@ -27,14 +27,17 @@ import { useMounted } from "@/hooks/use-mounted";
 import { usePush } from "@/hooks/use-push";
 import { leave, useBackPath } from "@/hooks/use-route";
 import { useTitle } from "@/hooks/use-title";
-import { changeAvatar, changeProfile, fetchProfile, isSignedOut, removeAvatar } from "@/lib/api";
+import { changeAvatar, changeProfile, fetchProfile, isSignedOut, removeAvatar, startSsoConnect } from "@/lib/api";
+import { openPage } from "@/lib/page";
 import { avatarVariantOf } from "@/lib/previews";
 import { pushEndpoint } from "@/lib/push";
 import type { RoomAnswer } from "@/lib/room-list";
+import { forgetSsoConnectOutcome, ssoConnectOutcomeOnArrival } from "@/lib/sso";
 import { cn } from "@/lib/utils";
 import { BlockedPeople } from "./blocked-people";
 import { ConversationNotifications } from "./conversation-notifications";
 import { DeleteAccount } from "./delete-account";
+import { BUTTON } from "./email-settings";
 import { GifSwitch } from "./gif-switch";
 import { HuddleSoundSwitches } from "./huddle-sound-switches";
 import { PauseNotifications } from "./pause-notifications";
@@ -145,6 +148,9 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
   const [savedName, setSavedName] = useState(me.name);
   /** Your agents as the profile loaded them, which their own section changes from then on; null while you may have none. */
   const [agents, setAgents] = useState<Profile["agents"] | null>(null);
+  /** The single sign-on provider the workspace offers to connect your account to, or null while none is set up. */
+  const [sso, setSso] = useState<Profile["sso"] | null>(null);
+  const [connectingSso, setConnectingSso] = useState(false);
   const [saving, setSaving] = useState(false);
   const passwordInput = useRef<HTMLInputElement>(null);
   const currentPasswordInput = useRef<HTMLInputElement>(null);
@@ -154,6 +160,13 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
   const mounted = useMounted();
   const { platform } = usePush();
   useTitle(me.name);
+
+  useEffect(() => {
+    const arrived = ssoConnectOutcomeOnArrival();
+    if (!arrived) return;
+    forgetSsoConnectOutcome();
+    flash(arrived.outcome === "connected" ? "notice" : "alert", arrived.message);
+  }, [flash]);
 
   useEffect(() => {
     let stopped = false;
@@ -187,8 +200,26 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
     setPicture((shown) => (shown && avatarVersionOf(shown.avatarUrl) > avatarVersionOf(answered.avatarUrl) ? shown : answered));
     // Nothing takes a password away, so an answer arriving late doesn't hide the field.
     setHasPassword((had) => had || profile.password);
+    setSso(profile.sso ?? null);
     setTransferId(transferId);
   }
+
+  /** Starts connecting this existing account to the workspace's single sign-on provider. */
+  const connectSso = () => {
+    if (connectingSso) return;
+    setConnectingSso(true);
+    startSsoConnect().then(
+      ({ location }) => {
+        if (!mounted.current) return;
+        openPage(location);
+      },
+      (error: unknown) => {
+        if (!mounted.current && !isSignedOut(error)) return;
+        setConnectingSso(false);
+        onFailed(error);
+      },
+    );
+  };
 
   /** Saves `file` as your avatar, once a photo is picked. */
   const saveAvatar = (file: File) => {
@@ -358,6 +389,27 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
           </Field>
           <SubmitButton disabled={!fields || saving}>Save changes</SubmitButton>
         </form>
+        {sso && (
+          <section aria-labelledby="sso-connect-heading" className="flex flex-col gap-3 rounded-[10px] border bg-surface px-[2ch] py-4 max-md:px-3">
+            <div>
+              <h2 id="sso-connect-heading" className="text-base font-semibold">
+                Single sign-on
+              </h2>
+              <p className="text-[0.8em] text-muted-foreground max-md:text-[12px]">
+                {sso.connected
+                  ? `Connected to ${sso.name}. You can sign in with ${sso.name}.`
+                  : `Connect your ${sso.name} account so you can sign in with ${sso.name}.`}
+              </p>
+            </div>
+            {!sso.connected && (
+              <div>
+                <button type="button" onClick={connectSso} disabled={connectingSso} className={BUTTON}>
+                  {connectingSso ? `Connecting ${sso.name}…` : `Connect ${sso.name}`}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
         {agents && <YourAgents agents={agents} rooms={rooms} hasPassword={hasPassword} onFailed={onFailed} />}
         <PauseNotifications meId={me.id} askForPause={askForPause} onFailed={onFailed} />
         {huddleSounds && <HuddleSoundSwitches sounds={huddleSounds} askForSounds={askForHuddleSounds} onFailed={onFailed} />}

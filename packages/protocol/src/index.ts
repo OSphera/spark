@@ -13,7 +13,7 @@ import type { StoredFile } from "./files.ts";
 import { GROUPING_MINUTES_REFUSED, isGroupingMinutes, type GroupingMinutes } from "./grouping.ts";
 import { HUDDLE_VIDEO_REFUSED, isHuddleVideoQuality, type HuddleSounds, type HuddlesSettings, type HuddleVideoQuality, type LiveHuddle, type MessageHuddle } from "./huddles.ts";
 import type { OutsideConnection } from "./outside.ts";
-import type { SsoSettings } from "./sso.ts";
+import type { ProfileSso, SsoSettings } from "./sso.ts";
 import { MAX_ID_LENGTH } from "./pages.ts";
 import { MAX_PUSH_ENDPOINT_LENGTH } from "./push.ts";
 import { ROOM_ICON_NAMES } from "./room-icons.ts";
@@ -1161,6 +1161,11 @@ export interface Profile {
    * you may have none and have none, as every Ember starts, and for a guest.
    */
   agents?: YourAgents;
+  /**
+   * The single sign-on provider the workspace offers to connect your account to, with whether you've
+   * connected it: left out while no provider is set up, or for a guest.
+   */
+  sso?: ProfileSso;
 }
 
 /** What `GET /api/users/me/profile` answers, and `PATCH` once it has saved. */

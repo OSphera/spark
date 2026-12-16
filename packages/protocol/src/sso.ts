@@ -54,6 +54,22 @@ export interface SsoForgotten {
   sso: SsoSettings | null;
 }
 
+/**
+ * The single sign-on provider a person's profile offers to connect their account to, with whether their
+ * account here is already linked to one at it.
+ */
+export interface ProfileSso {
+  /** What the workspace calls the provider, such as Commonsfield. */
+  name: string;
+  /** Whether the person's account here is connected to one at this provider. */
+  connected: boolean;
+}
+
+/** What `POST /api/users/me/sso/connect` answers: the provider's authorization URL to send the browser to. */
+export interface SsoConnectStarted {
+  location: string;
+}
+
 /** A field of Set up single sign-on, which a refusal can be about. */
 export type SsoField = "issuer" | "clientId" | "clientSecret" | "name" | "scopes" | "groupsClaim" | "allowedGroups";
 
@@ -81,9 +97,47 @@ export const SSO_CALLBACK_PATH = "/auth/sso/callback";
 export const SSO_LOGOUT_PATH = "/auth/sso/backchannel_logout";
 /** Where Set up single sign-on saves the provider, and turning it off forgets it. */
 export const SSO_SETTINGS_PATH = "/api/account/sso";
+/** Where a signed-in member starts connecting their existing account here to an account at the single sign-on provider. */
+export const SSO_CONNECT_PATH = "/api/users/me/sso/connect";
 
 /** Signing in with the provider, coming back to `returnTo`, a page of the workspace, once signed in, or home without one. */
 export const ssoSignInPath = (returnTo: string | null) => (returnTo === null ? SSO_SIGN_IN_PATH : `${SSO_SIGN_IN_PATH}?return_to=${encodeURIComponent(returnTo)}`);
+
+/**
+ * What happened when someone returned from connecting their account to the single sign-on provider,
+ * which the callback sends their browser back to their profile with, as `?sso_connect=`, and the
+ * profile page says once.
+ */
+export const SSO_CONNECT_OUTCOMES = {
+  /** Their account here is now connected to the one they signed in with at the provider. */
+  connected: "Your single sign-on account is connected.",
+  /** The provider sent the browser back without a code, with a state this browser didn't start, or didn't answer as it should. */
+  failed: "Couldn't connect your single sign-on account. Try again.",
+  /** That account at the provider is already connected to someone else in this workspace. */
+  taken: "That account is already connected to someone else here.",
+  /** This person's account here is already connected to another account at this provider. */
+  already_connected: "Your account is already connected to another single sign-on account.",
+  /** The account at the provider isn't in any of the groups that let people in. */
+  membership: "Your account doesn't have access to this workspace. Contact an administrator.",
+  /** Too many tries, or the account here can't be connected. */
+  refused: "Too many requests or unauthorized.",
+  /** No provider is set up. */
+  unavailable: "Single sign-on isn't set up. Contact an administrator.",
+} as const;
+
+export type SsoConnectOutcome = keyof typeof SSO_CONNECT_OUTCOMES;
+
+/** The query parameter on the profile page that names how connecting went. */
+export const SSO_CONNECT_PARAM = "sso_connect";
+
+/** The connect outcome `value` names, if it names one. */
+export const ssoConnectOutcomeOf = (value: string | null): SsoConnectOutcome | null =>
+  value !== null && Object.hasOwn(SSO_CONNECT_OUTCOMES, value) ? (value as SsoConnectOutcome) : null;
+
+/** Why a guest can't connect a single sign-on account. */
+export const SSO_CONNECT_FORBIDDEN = "Guests can't connect a single sign-on account.";
+/** Why connecting from another address than the workspace's own is refused before leaving the page. */
+export const SSO_CONNECT_ORIGIN = "Open your profile at the workspace's address to connect single sign-on.";
 
 /**
  * Why signing in with the provider didn't sign anyone in, which the callback sends the browser back to

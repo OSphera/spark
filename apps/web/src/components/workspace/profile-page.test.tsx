@@ -14,7 +14,7 @@ import {
   type ProfileChanges,
   type SidebarRoom,
 } from "@ember/protocol";
-import { PASSWORD_WITH_SSO } from "@ember/protocol/sso";
+import { PASSWORD_WITH_SSO, SSO_CONNECT_OUTCOMES, SSO_CONNECT_PATH } from "@ember/protocol/sso";
 import type { HuddleSounds, HuddleSoundsChanged } from "@ember/protocol/huddles";
 import { FlashProvider } from "@/components/flash";
 import { Sheet } from "@/components/ui/sheet";
@@ -23,11 +23,13 @@ import { BlockingContext } from "@/hooks/use-blocking";
 import { PeopleContext, type People } from "@/hooks/use-directory";
 import { PushContext } from "@/hooks/use-push";
 import { navigate } from "@/hooks/use-route";
+import { openPage } from "@/lib/page";
 import { CHROME_MAC, SAFARI_MAC } from "@/test-platforms";
 import { pauseEndLabel } from "@/lib/notifications-pause";
 import { PUSH_ON } from "@/test-push";
 import { AVATAR_CHANGED, ProfilePage } from "./profile-page";
 
+vi.mock("@/lib/page", () => ({ openPage: vi.fn() }));
 vi.mock("@/lib/previews", () => ({ avatarVariantOf: vi.fn(async () => new Blob(["variant"], { type: "image/webp" })) }));
 
 const ada = { id: "u1", name: "Ada Lovelace", administrator: false };
@@ -814,6 +816,53 @@ describe("Custom CSS", () => {
       expect(field(label)).toHaveValue("difference engine");
       expect(field(label)).not.toHaveAttribute("value");
     }
+  });
+});
+
+describe("Single sign-on connection", () => {
+  it("offers to connect when a provider is set up and opens the authorization URL returned by POST", async () => {
+    const open = vi.mocked(openPage);
+    open.mockReset();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = `${init?.method ?? "GET"} ${String(input)}`;
+      if (request === "GET /api/users/me/profile") {
+        return Response.json({ profile: { ...profile, sso: { name: "Commonsfield", connected: false } }, transferId: LOADED_LINK } satisfies ProfileAnswer);
+      }
+      if (request === `POST ${SSO_CONNECT_PATH}`) {
+        return Response.json({ location: "https://id.example.com/authorize?state=abc" });
+      }
+      throw new Error(`Unexpected request for ${request}`);
+    });
+
+    const { user } = showPage();
+    await loaded();
+    const button = screen.getByRole("button", { name: "Connect Commonsfield" });
+    await user.click(button);
+    await waitFor(() => expect(open).toHaveBeenCalledWith("https://id.example.com/authorize?state=abc"));
+  });
+
+  it("shows connected state without a connect button once linked", async () => {
+    serve({ loaded: () => Response.json({ profile: { ...profile, sso: { name: "Commonsfield", connected: true } }, transferId: LOADED_LINK } satisfies ProfileAnswer) });
+    showPage();
+    await loaded();
+    expect(screen.getByText(/Connected to Commonsfield/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Connect Commonsfield/ })).not.toBeInTheDocument();
+  });
+
+  it("flashes the connect outcome on arrival and clears sso_connect from the address", async () => {
+    history.replaceState(null, "", "/users/me/profile?sso_connect=connected");
+    serve({ loaded: () => Response.json({ profile: { ...profile, sso: { name: "Commonsfield", connected: true } }, transferId: LOADED_LINK } satisfies ProfileAnswer) });
+    showPage();
+    expect(await screen.findByText(SSO_CONNECT_OUTCOMES.connected)).toBeInTheDocument();
+    expect(location.search).toBe("");
+  });
+
+  it("flashes an alert when connecting failed or was already taken and clears the address", async () => {
+    history.replaceState(null, "", "/users/me/profile?sso_connect=taken");
+    serve();
+    showPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(SSO_CONNECT_OUTCOMES.taken);
+    expect(location.search).toBe("");
   });
 });
 

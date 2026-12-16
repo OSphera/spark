@@ -1,4 +1,4 @@
-import { welcomePath, type AccountSettings } from "@ember/protocol";
+import { PROFILE_PATH, welcomePath, type AccountSettings, type UserId } from "@ember/protocol";
 import {
   CLIENT_ID_REFUSED,
   CLIENT_SECRET_REFUSED,
@@ -8,9 +8,15 @@ import {
   ISSUER_UNSUPPORTED,
   parseSsoSetup,
   SSO_CALLBACK_PATH,
+  SSO_CONNECT_FORBIDDEN,
+  SSO_CONNECT_ORIGIN,
+  SSO_CONNECT_OUTCOMES,
+  SSO_CONNECT_PARAM,
   SSO_FORBIDDEN,
   SSO_PROBLEM_PARAM,
   SSO_SETUP_NEEDED,
+  type SsoConnectOutcome,
+  type SsoConnectStarted,
   type SsoField,
   type SsoForgotten,
   type SsoSaved,
@@ -25,7 +31,7 @@ import type { Env } from "./env";
 import { notFound } from "./error-pages";
 import { backToSignIn as backToSignInWith, expiredStateCookie, keptStateOf, redirect, returnPathOf, stateCookie, type KeptState } from "./external-sign-in";
 import { authorizationUrl, discover, exchangeCode, isIssuer, logoutTokenSubject, randomValue, type Discovery } from "./oidc";
-import { formAnswer, home } from "./pages";
+import { formAnswer, home, withCookies } from "./pages";
 import { urlOf } from "./request-url";
 import { seal } from "./sealed";
 import { isToken } from "./secrets";
@@ -57,6 +63,10 @@ const NOT_SIGNED_IN = "Not signed in";
 
 /** Sends the browser back to sign in, which says why signing in with the provider didn't work. */
 const backToSignIn = (request: Request, problem: SsoSignInProblem) => backToSignInWith(request, SSO_PROBLEM_PARAM, problem);
+
+/** Sends the browser back to Your profile, which says how connecting single sign-on went. */
+const backToProfile = (request: Request, outcome: SsoConnectOutcome) =>
+  redirect(new URL(`${PROFILE_PATH}?${new URLSearchParams({ [SSO_CONNECT_PARAM]: outcome })}`, request.url).href);
 
 /** Where the provider sends the browser back to at `origin`, Ember's address, which the app at the provider lists as its redirect URI. */
 const redirectUriOf = (origin: string) => new URL(SSO_CALLBACK_PATH, origin).href;
@@ -103,6 +113,41 @@ export async function startSsoSignIn(request: Request, env: Env): Promise<Respon
 }
 
 /**
+ * `POST /api/users/me/sso/connect`: starts connecting the signed-in non-guest member's existing account
+ * to an account at the workspace's single sign-on provider. Keeps a random state, nonce, PKCE verifier
+ * and this user's id in the HttpOnly state cookie (`connecting: true`), and answers the provider's
+ * authorization URL for the profile page to navigate to. Protected against cross-site requests by
+ * `/api/*`'s `isCrossSite` check.
+ */
+export async function startSsoConnect(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  const ready = credentials && (await workspace(env).canConnectSso(credentials));
+  if (!credentials || ready === null) return problem(401, NOT_SIGNED_IN);
+  if (ready === "guest") return problem(403, SSO_CONNECT_FORBIDDEN);
+  if (ready === "unavailable") return problem(422, SSO_CONNECT_OUTCOMES.unavailable);
+  if (ready.connected) return problem(409, SSO_CONNECT_OUTCOMES.already_connected);
+  const origin = originFor(request, ready.customDomain);
+  if (origin !== urlOf(request).origin) return problem(422, SSO_CONNECT_ORIGIN);
+  const discovery = await discoveryOf(ready.provider);
+  if (!discovery) return problem(502, SSO_CONNECT_OUTCOMES.failed);
+  const [state, nonce, verifier] = [newSessionToken(), randomValue(), randomValue()];
+  const location = await authorizationUrl(ready.provider, discovery, {
+    redirectUri: redirectUriOf(origin),
+    state,
+    nonce,
+    verifier,
+    scopes: ready.provider.scopes,
+  });
+  const cookie = stateCookie(
+    request,
+    STATE_COOKIE,
+    { state, returnPath: PROFILE_PATH, connecting: true, extras: [nonce, verifier, ready.userId] },
+    STATE_MAX_AGE_SECONDS,
+  );
+  return withCookies(Response.json({ location } satisfies SsoConnectStarted, { headers: PRIVATE }), cookie);
+}
+
+/**
  * `GET /auth/sso/callback`, where the provider sends the browser back: signs it in as whoever signed in
  * there (`Workspace.signInElsewhere`), and opens the page it was started from, or else goes back to sign
  * in, which says why not. Each state is good for one try, whatever comes of it.
@@ -120,6 +165,12 @@ function secretsKept(kept: KeptState): { nonce: string; verifier: string } | nul
   return nonce && verifier && kept.extras.length === 2 ? { nonce, verifier } : null;
 }
 
+/** The nonce, code verifier and initiating user id a connect cookie keeps, or null without all three. */
+function connectSecretsKept(kept: KeptState): { nonce: string; verifier: string; userId: UserId } | null {
+  const [nonce, verifier, userId] = kept.extras;
+  return nonce && verifier && userId && kept.extras.length === 3 ? { nonce, verifier, userId: userId as UserId } : null;
+}
+
 /**
  * Whether the callback's `iss` is the provider's, as RFC 9207 has a client check, so that a code another
  * provider gave never goes to this one: it must be there while the provider says it sends it, and match
@@ -129,14 +180,14 @@ const isFromProvider = (iss: string | null, discovery: Discovery) => (iss === nu
 
 async function signedInWithSso(request: Request, env: Env): Promise<Response> {
   const provider = await workspace(env).ssoProvider();
-  if (!provider) return backToSignIn(request, "unavailable");
   const params = urlOf(request).searchParams;
   const [kept, state, code] = [keptStateOf(request, STATE_COOKIE), params.get("state"), params.get("code")];
+  if (kept?.connecting) return finishSsoConnect(request, env, provider, kept, params);
+  if (!provider) return backToSignIn(request, "unavailable");
   const secrets = kept && secretsKept(kept);
   // A state this browser didn't start with, as another site's link to the callback would bring, signs
-  // nobody in, nor does a callback without a code, as when someone cancels there. Spark connects no
-  // accounts, so a state that says it's connecting one is none of its own.
-  if (!kept || !secrets || kept.connecting || state === null || !(await isToken(state, kept.state)) || !code) return backToSignIn(request, "failed");
+  // nobody in, nor does a callback without a code, as when someone cancels there.
+  if (!kept || !secrets || state === null || !(await isToken(state, kept.state)) || !code) return backToSignIn(request, "failed");
   // Each try counts against the address's sign-in limit, before the provider is asked anything.
   const begun = await workspace(env).beginSignInElsewhere(request.headers.get("CF-Connecting-IP") ?? "unknown");
   if (begun === "limited") return backToSignIn(request, "refused");
@@ -158,6 +209,36 @@ async function signedInWithSso(request: Request, env: Env): Promise<Response> {
   if (user === "joined") return redirect(new URL(welcomePath(kept.returnPath), request.url).href, sessionCookie(request, token));
   if (typeof user === "string") return backToSignIn(request, user);
   return redirect(new URL(kept.returnPath, request.url).href, sessionCookie(request, token));
+}
+
+/**
+ * Callback branch for connecting an existing signed-in account (`kept.connecting === true`): requires
+ * the exact same signed-in member who started Connect, verifies state, issuer, PKCE, ID token and nonce,
+ * links the identity without altering their existing account, and returns to Your profile with the outcome.
+ */
+async function finishSsoConnect(request: Request, env: Env, provider: SsoProvider | null, kept: KeptState, params: URLSearchParams): Promise<Response> {
+  if (!provider) return backToProfile(request, "unavailable");
+  const [state, code] = [params.get("state"), params.get("code")];
+  const secrets = connectSecretsKept(kept);
+  if (!secrets || state === null || !(await isToken(state, kept.state)) || !code) return backToProfile(request, "failed");
+  const credentials = await credentialsOf(request, env);
+  if (!credentials) return backToSignIn(request, "failed");
+  const begun = await workspace(env).beginSignInElsewhere(request.headers.get("CF-Connecting-IP") ?? "unknown");
+  if (begun === "limited") return backToProfile(request, "refused");
+  const discovery = await discoveryOf(provider);
+  if (!discovery || !isFromProvider(params.get("iss"), discovery)) return backToProfile(request, "failed");
+  const redirectUri = redirectUriOf(urlOf(request).origin);
+  const tokens = await exchangeCode(provider, discovery, { code, verifier: secrets.verifier, redirectUri });
+  const claims = tokens && (await claimsOf(provider, discovery, tokens, secrets.nonce));
+  if (!tokens || !claims) return backToProfile(request, "failed");
+  const member = memberOf(provider, claims);
+  const keeping: SignInKept = {
+    sid: typeof claims.sid === "string" && claims.sid !== "" && claims.sid.length <= 255 ? claims.sid : null,
+    refresh: tokens.refreshToken === null ? null : { sealedToken: await seal(env.SESSION_SECRET, "sso-refresh-token", tokens.refreshToken), dueAt: Date.now() + SSO_CHECK_MS },
+  };
+  const outcome = await workspace(env).connectElsewhere(credentials, secrets.userId, provider.issuer, member, begun.begunAt, keeping);
+  if (outcome === "signed_out") return backToSignIn(request, "failed");
+  return backToProfile(request, outcome);
 }
 
 /** The answer to a back-channel logout, which no cache keeps, as the spec has it. */
