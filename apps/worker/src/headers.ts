@@ -69,7 +69,10 @@ interface Additions {
 export function withHeaders(response: Response, request: Request, env: Env, { version, policy = true }: Additions): Response {
   if (response.webSocket) return response;
   const answer = changeable(response);
+  // X-Frame-Options can name no other site, so a page one may show goes by its policy alone.
+  const framed = isFramedElsewhere(answer);
   for (const [name, value] of DEFAULT_HEADERS) {
+    if (name === "X-Frame-Options" && framed) continue;
     if (!answer.headers.has(name)) answer.headers.set(name, value);
   }
   if (policy && !answer.headers.has("Content-Security-Policy")) answer.headers.set("Content-Security-Policy", contentSecurityPolicy(request));
@@ -81,6 +84,9 @@ export function withHeaders(response: Response, request: Request, env: Env, { ve
   if (isHttps(request) && requiresHttps(request, env)) answer.headers.set("Strict-Transport-Security", HSTS);
   return answer;
 }
+
+/** Whether the policy `answer` has set lets another site's pages show it, as an administrator's choice does (framing.ts). */
+const isFramedElsewhere = (answer: Response) => /(?:^|; )frame-ancestors 'self' http/.test(answer.headers.get("Content-Security-Policy") ?? "");
 
 /** A header nothing sets. */
 const UNSET_HEADER = "X-Ember-Unset";

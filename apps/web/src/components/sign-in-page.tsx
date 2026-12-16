@@ -20,6 +20,7 @@ import { GuestSignIn } from "@/components/guest-sign-in";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTitle } from "@/hooks/use-title";
+import { isFramed } from "@/lib/framed";
 import { ApiError, signIn } from "@/lib/api";
 import { forgetJoiningProblem, joiningProblemOnArrival } from "@/lib/joining";
 import { returnPath } from "@/lib/return-path";
@@ -149,7 +150,8 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
             {workspace.passwordResetCodes && <AuthAlternative question="Forgot your password?" action="Reset it" href={withEmailAddress(PASSWORD_RESET_PATH, emailAddress)} />}
             {/* The Worker opens the page this tab was sent here from once it's signed in. The tab keeps it too, for a try that fails. */}
             {workspace.signInWithSso !== null && (
-              <AuthAlternative question="Use single sign-on?" action={`Sign in with ${workspace.signInWithSso}`} href={ssoSignInPath(returnPath())} />
+              // Providers refuse to be shown inside another site's page, so from there it opens by itself.
+              <AuthAlternative question="Use single sign-on?" action={`Sign in with ${workspace.signInWithSso}`} href={ssoSignInPath(returnPath())} newWindow={isFramed()} />
             )}
             {signsUpOpenly(workspace.account) ? (
               <AuthAlternative question="New here?" action="Create an account" href={SIGN_UP_PATH} />

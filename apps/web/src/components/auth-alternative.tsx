@@ -1,5 +1,5 @@
-/** A button that switches the card in place, or a link to another page. */
-type Action = { onClick: () => void; disabled?: boolean; href?: never } | { href: string; onClick?: never; disabled?: never };
+/** A button that switches the card in place, or a link to another page, in a window of its own with `newWindow`. */
+type Action = { onClick: () => void; disabled?: boolean; href?: never; newWindow?: never } | { href: string; newWindow?: boolean; onClick?: never; disabled?: never };
 
 /**
  * A muted line under a sign-in card offering the other way in. Where it switches the card rather than
@@ -16,7 +16,7 @@ export function AuthAlternative({ question, action, ...props }: { question: stri
           {action}
         </button>
       ) : (
-        <a href={props.href} className={className}>
+        <a href={props.href} className={className} {...(props.newWindow && { target: "_blank", rel: "noopener" })}>
           {action}
         </a>
       )}

@@ -1,9 +1,11 @@
 import { EMAIL_ADDRESS_TOO_LONG, isAppPage, NAME_RESERVED, NAME_TOO_LONG, WORKSPACE_PRELOADS, workspacePageOf } from "@ember/protocol";
+import { isFramedPage } from "@ember/protocol/framing";
 import { sessionToken } from "./auth";
 import { contentSecurityPolicy, inlineScriptHashes } from "./csp";
 import type { Env } from "./env";
 import { notFound } from "./error-pages";
 import { urlOf } from "./request-url";
+import { workspace } from "./workspace";
 
 // What the Worker answers for pages: the app's, those it serves itself, such as setup's, the join
 // link's and open sign-up's, and their forms, which post to the API.
@@ -12,14 +14,15 @@ import { urlOf } from "./request-url";
  * One of the built app's pages, from its static assets, with headers this response can change. The
  * request's own headers go along, so a browser that has the page already hears it's unchanged. Its
  * policy names the page's inline script, which applies the saved appearance before first paint, and
- * with `turnstile` lets Turnstile's check load, as the open sign-up page shows it.
+ * with `turnstile` lets Turnstile's check load, as the open sign-up page shows it, and with `site` lets
+ * that site's pages show it inside them.
  */
-export async function appPage(request: Request, env: Env, path: string, { turnstile = false } = {}): Promise<Response> {
+export async function appPage(request: Request, env: Env, path: string, { turnstile = false, site = null as string | null } = {}): Promise<Response> {
   const page = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: request.method, headers: request.headers }));
   const response = new Response(page.body, page);
   response.headers.set("Link", preloadsFor(request));
-  response.headers.append("Vary", "Cookie");
-  response.headers.set("Content-Security-Policy", contentSecurityPolicy(request, await appScriptHashes(request, env, page.headers.get("ETag")), turnstile));
+  response.headers.append("Vary", "Cookie, Sec-Fetch-Dest");
+  response.headers.set("Content-Security-Policy", contentSecurityPolicy(request, await appScriptHashes(request, env, page.headers.get("ETag")), turnstile, site));
   return response;
 }
 
@@ -57,6 +60,16 @@ function preloadsFor(request: Request): string {
   return paths.map((path) => `<${path}>; rel=preload; as=fetch; crossorigin`).join(", ");
 }
 
+/**
+ * The site whose page may show the app's page at `pathname` inside it, as `request` asks for it, or null.
+ * The Workspace is asked only where the browser says the page is going into a frame, so no other page
+ * waits for it; a browser that doesn't say shows nothing there.
+ */
+async function framingSiteFor(request: Request, env: Env, pathname: string): Promise<string | null> {
+  if (request.headers.get("Sec-Fetch-Dest") !== "iframe" || !isFramedPage(pathname)) return null;
+  return workspace(env).framingSite();
+}
+
 /** `pathname`: with runs of slashes squeezed and no trailing slash. */
 const normalized = (pathname: string) => pathname.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1");
 
@@ -68,7 +81,7 @@ const normalized = (pathname: string) => pathname.replace(/\/{2,}/g, "/").replac
 export async function anyOtherPage(request: Request, env: Env, pathname: string): Promise<Response> {
   // The assets answer 405 to anything else.
   if (request.method !== "GET" && request.method !== "HEAD") return notFound(request);
-  if (isAppPage(pathname)) return appPage(request, env, "/");
+  if (isAppPage(pathname)) return appPage(request, env, "/", { site: await framingSiteFor(request, env, pathname) });
   const path = normalized(pathname);
   if (path !== pathname && isAppPage(path)) {
     const { origin, search } = urlOf(request);

@@ -41,6 +41,7 @@ import { apart } from "@/lib/room-list";
 import { cn } from "@/lib/utils";
 import { BlockedWordsSettings } from "./blocked-words-settings";
 import { CustomDomainSettings } from "./custom-domain-settings";
+import { FramingSettings } from "./framing-settings";
 import { EmberVersion } from "./ember-version";
 import { EmailSettings, sendsEmail } from "./email-settings";
 import { EmailSetup } from "./email-setup";
@@ -704,13 +705,16 @@ export function WorkspaceSettingsPage({
         </PageHeading>
         {settings &&
           (settings.canAdminister ? (
-            <CustomDomainSettings
-              addresses={settings.addresses}
-              showAddresses={showAddresses}
-              askForAccount={askForAccount}
-              onSaved={() => flash("notice", CHANGES_SAVED)}
-              onFailed={onFailed}
-            />
+            <>
+              <CustomDomainSettings
+                addresses={settings.addresses}
+                showAddresses={showAddresses}
+                askForAccount={askForAccount}
+                onSaved={() => flash("notice", CHANGES_SAVED)}
+                onFailed={onFailed}
+              />
+              {section === "domain-settings" && <FramingSettings onSaved={() => flash("notice", CHANGES_SAVED)} onFailed={onFailed} />}
+            </>
           ) : (
             <p className="text-muted-foreground">Community admins manage the community's domain.</p>
           ))}

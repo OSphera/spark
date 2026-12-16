@@ -49,6 +49,13 @@ describe("Single sign-on", () => {
     expect(onCheckedChange).toHaveBeenCalledWith(true);
   });
 
+  it("can be set up and left off, so that nobody new joins with it yet", async () => {
+    const { user, onSetUp, onCheckedChange } = showCard();
+    await user.click(within(card()).getByRole("button", { name: "Set up, and leave off" }));
+    expect(onSetUp).toHaveBeenCalledWith();
+    expect(onCheckedChange).not.toHaveBeenCalled();
+  });
+
   it("names the provider once it's set up, whose switch saves at once, and offers to change or remove it", async () => {
     const { user, onCheckedChange, onSetUp } = showCard({ sso: { ...SAVED, allowedGroups: ["staff"] } });
     expect(ssoSwitch()).toHaveAccessibleDescription(

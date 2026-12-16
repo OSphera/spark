@@ -74,6 +74,7 @@ import type { AgentAccess, AgentProfile, AgentRoom } from "@ember/protocol/agent
 import type { AppId } from "@ember/protocol/apps";
 import { DEFAULT_GROUPING_MINUTES, isGroupingMinutes, type GroupingMinutes } from "@ember/protocol/grouping";
 import { ALL_HUDDLE_SOUNDS, DEFAULT_HUDDLE_VIDEO, isHuddleVideoQuality, PAST_HUDDLES_LISTED, type HuddleSoundChanges, type HuddleSounds, type HuddleVideoQuality, type LiveHuddle, type PastHuddle } from "@ember/protocol/huddles";
+import { isFramingSite } from "@ember/protocol/framing";
 import { DEFAULT_GROUPS_CLAIM, DEFAULT_SSO_NAME } from "@ember/protocol/sso";
 import { SPECIAL_MENTIONS, type SpecialMention } from "@ember/richtext";
 import { statement, type Db, type Statement } from "./db";
@@ -186,6 +187,8 @@ export interface JoinableAccount extends Omit<Account, "logo" | "huddles"> {
   otherAddresses: string[];
   /** The words and phrases Blocked words keeps out, as administrators listed them, which nobody else sees. */
   blockedWords: string[];
+  /** The one other site whose pages may show Ember inside them, as an administrator named it, which pages don't show, or null for none. */
+  framingSite: string | null;
 }
 
 /** A Turnstile widget's keys as the account keeps them: its site key, and its secret key sealed (`seal`). */
@@ -1342,6 +1345,9 @@ const taglineIn = (settings: Record<string, unknown> | null) => (typeof settings
 
 /** The account's custom domain, which its settings keep as `custom_domain`, or null while it has none. */
 const customDomainIn = (settings: Record<string, unknown> | null) => (typeof settings?.custom_domain === "string" ? settings.custom_domain : null);
+
+/** The site that may show Ember inside it, which the account's settings keep as `framing_site`, or null while there's none, or it isn't one. */
+const framingSiteIn = (settings: Record<string, unknown> | null) => (isFramingSite(settings?.framing_site) ? settings.framing_site : null);
 
 /** Where a deploy puts Ember, which the account's settings keep as `deployed_address`, or null until a page there told it. */
 const deployedAddressIn = (settings: Record<string, unknown> | null) =>
@@ -2649,6 +2655,7 @@ const SET_HUDDLE_SCREENS = setSetting("huddle_screens");
 const SET_HUDDLE_VIDEO = setSetting("huddle_video");
 const SET_GROUPING_MINUTES = setSetting("grouping_minutes");
 const SET_CUSTOM_DOMAIN = setSetting("custom_domain");
+const SET_FRAMING_SITE = setSetting("framing_site");
 const SET_JOIN_LINK = setSetting("join_link");
 const SET_OPEN_SIGN_UP = setSetting("open_sign_up");
 const SET_EMAIL_DOMAIN_SIGN_UP = setSetting("email_domain_sign_up");
@@ -3929,6 +3936,7 @@ export class WorkspaceStore {
       deployedAddress: deployedAddressIn(settings),
       otherAddresses: otherAddressesIn(settings),
       blockedWords: blockedWordsIn(settings),
+      framingSite: framingSiteIn(settings),
     };
   }
 
@@ -4007,6 +4015,11 @@ export class WorkspaceStore {
   /** Remembers `addresses` as the custom domains Ember has moved away from, which pages don't show. */
   async rememberOtherAddresses(addresses: string[]): Promise<void> {
     await this.db.run(REMEMBER_OTHER_ADDRESSES, JSON.stringify(addresses));
+  }
+
+  /** Saves the site whose pages may show Ember inside them, or null for none. */
+  async changeFramingSite(site: string | null, now: string): Promise<void> {
+    await this.db.run(SET_FRAMING_SITE, JSON.stringify(site), now);
   }
 
   /** Saves the workspace's custom CSS. */

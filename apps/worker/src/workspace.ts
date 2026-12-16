@@ -1606,6 +1606,25 @@ export class Workspace extends DurableObject<Env> {
     });
   }
 
+  /** The one other site whose pages may show Ember inside them, for the Worker to name in a page's policy, or null for none. */
+  async framingSite(): Promise<string | null> {
+    return (await this.joinableAccount())?.framingSite ?? null;
+  }
+
+  /**
+   * Saves `site` as the one other site whose pages may show Ember, or null for none, as the person
+   * `credentials` signs in: "forbidden" unless they're an administrator, or null without a valid session.
+   * Undefined changes nothing, and answers the one there is, once that's checked. Pages don't show it, so
+   * a change tells no one; a page open inside a site that's taken away stays until it's next loaded.
+   */
+  async changeFramingSite(credentials: Credentials, site: string | null | undefined): Promise<Framing | "forbidden" | null> {
+    return this.administerAccount(credentials, async (account) => {
+      if (site === undefined || site === account.framingSite) return { site: account.framingSite };
+      await this.saveAccount({ ...account, framingSite: site }, (now) => this.store.changeFramingSite(site, now));
+      return { site };
+    });
+  }
+
   /**
    * Gives the join link a new code as the person `credentials` signs in, answering it: "forbidden"
    * unless they're an administrator, or null without a valid session.
@@ -2627,6 +2646,7 @@ export class Workspace extends DurableObject<Env> {
       deployedAddress: null,
       otherAddresses: [],
       blockedWords: [],
+      framingSite: null,
     };
     this.sessions.remember(tokenDigest, session);
     return { user: meOf(session), room };
@@ -6730,3 +6750,4 @@ export class Workspace extends DurableObject<Env> {
 }
 
 export const workspace = (env: Env) => env.WORKSPACE.getByName("workspace");
+import type { Framing } from "@ember/protocol/framing";

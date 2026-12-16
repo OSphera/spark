@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { searchOfQuery, startingInvolvement, type Account, type AccountDeletion, type Blocks, type DirectRoom, type Favorites, type Me, type Room, type RoomId, type SavedRoomLayout, type SidebarRoom, type SidebarSection, type User, type UserId } from "@ember/protocol";
 import { ALL_HUDDLE_SOUNDS, CAMERAS_OFF, SCREENS_OFF } from "@ember/protocol/huddles";
+import { isFramed } from "@/lib/framed";
 import { PlayGifsContext } from "@/lib/play-gifs";
 import { useFlash } from "@/components/flash";
 import { Xmark } from "@/components/icons/iconoir";
@@ -750,6 +751,8 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
   useAppBadge(answered ? activity.unread : null);
   // The desktop app shows notifications itself, and a click on one opens its page here, as a push's does in a browser.
   useEffect(() => desktopApp()?.onOpen((path) => navigate(path)), []);
+  // Inside another site's page, that site has its own menu beside this, so the rail is left out; the drawer keeps it.
+  const framed = isFramed();
   const rail = (
     <Rail
       me={me}
@@ -945,7 +948,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
   const layout = (
     <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
       <DrawerOpen value={drawerOpen}>
-        <div className={cn("relative flex h-dvh flex-col overflow-clip bg-surface", settings && "[--spacing-sidebar:244px]")}>
+        <div className={cn("relative flex h-dvh flex-col overflow-clip bg-surface", settings && "[--spacing-sidebar:244px]", framed && "[--spacing-rail:0px]")}>
           {/* Shown under the page's header, which the top bar is over where it shows. */}
           <SkipLink to={huddle?.open ? OPEN_HUDDLE : undefined} className="md:focus:top-[calc(var(--spacing-top-bar)+var(--spacing-header)+4px)]" />
           <TopBar
@@ -963,7 +966,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
             )}
           >
             <div className="contents max-md:hidden [&>*]:row-span-2" onClick={showAllForLink}>
-              {rail}
+              {!framed && rail}
               {!settings && (
                 <aside aria-label="Conversations" className="min-h-0 overflow-hidden border-r">
                   {sidebar}

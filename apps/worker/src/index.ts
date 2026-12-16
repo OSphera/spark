@@ -85,6 +85,7 @@ import { BLOCKED_WORDS_REFUSED } from "@ember/protocol/blocked-words";
 import { parseHuddleSoundChanges, type HuddleSoundsChanged, type PastHuddles } from "@ember/protocol/huddles";
 import { agentDirectRefused } from "@ember/protocol/personal-agents";
 import { parseNewReport, parseReportHandling, type HandledReports, type Reports } from "@ember/protocol/reports";
+import { FRAMING_FORBIDDEN, FRAMING_PATH, parseFraming, type Framing } from "@ember/protocol/framing";
 import { PASSWORD_WITH_SSO, SSO_CALLBACK_PATH, SSO_LOGOUT_PATH, SSO_ONLY_PATH, SSO_SETTINGS_PATH, SSO_SIGN_IN_NEEDED, SSO_SIGN_IN_PATH } from "@ember/protocol/sso";
 import { mentionPromptItem, specialMentionPromptItem, type SpecialMention } from "@ember/richtext";
 import { isAccountLogoPath, showAccountLogo, storeLogo } from "./account-logo";
@@ -466,6 +467,27 @@ async function release(request: Request, env: Env, afresh: boolean): Promise<Res
   if (administrator === null) return problem(401, "Not signed in");
   if (!administrator) return problem(403, "Only administrators can change the workspace");
   return json((await releaseCheck(env, afresh)) satisfies ReleaseCheck, { headers: { "Cache-Control": "no-store" } });
+}
+
+/** The site whose pages may show Ember inside them, for Domain settings, as only administrators see it. */
+async function framing(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  return framingAnswer(credentials && (await workspace(env).changeFramingSite(credentials, undefined)));
+}
+
+/** Saves that site, or null for none, answering it. Someone who isn't an administrator hears so before anything they sent is checked. */
+async function changeFraming(request: Request, env: Env): Promise<Response> {
+  const credentials = await credentialsOf(request, env);
+  if (!credentials) return problem(401, "Not signed in");
+  const change = parseFraming(await jsonBodyOf(request));
+  const changed = await workspace(env).changeFramingSite(credentials, typeof change === "string" ? undefined : change.site);
+  return typeof change === "string" && changed && changed !== "forbidden" ? problem(422, change) : framingAnswer(changed);
+}
+
+function framingAnswer(site: Framing | "forbidden" | null): Response {
+  if (!site) return problem(401, "Not signed in");
+  if (site === "forbidden") return problem(403, FRAMING_FORBIDDEN);
+  return json(site satisfies Framing, { headers: { "Cache-Control": "no-store" } });
 }
 
 /** The workspace's custom CSS, for the Custom CSS page, which only administrators can open. */
@@ -1312,6 +1334,8 @@ function apiAction(request: Request, env: Env, pathname: string): (() => Respons
   if (pathname === "/api/account/release_checks" && request.method === "POST") return () => release(request, env, true);
   if (pathname === "/api/account/custom_styles" && request.method === "GET") return () => customStyles(request, env);
   if (pathname === "/api/account/custom_styles" && request.method === "PATCH") return () => changeCustomStyles(request, env);
+  if (pathname === FRAMING_PATH && request.method === "GET") return () => framing(request, env);
+  if (pathname === FRAMING_PATH && request.method === "PUT") return () => changeFraming(request, env);
   if (pathname === "/api/account/room_order" && request.method === "PUT") return () => setSharedOrder(request, env);
   if (pathname === "/api/account/sections" && request.method === "POST") return () => makeSection(request, env);
   // A section's id never needs percent-encoding either, so an encoded segment names none.
