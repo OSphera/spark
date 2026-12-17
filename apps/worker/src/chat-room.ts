@@ -814,12 +814,12 @@ export class ChatRoom extends DurableObject<Env> {
    * nothing of it, or null once the room has heard that the bot's access ended, or the room was deleted,
    * after the Workspace checked, as it turns away a socket then, or when it has no such thread.
    */
-  async createBotMessage(roomId: RoomId, { bot, authorizedAt }: BotAccess, markup: string, cards: Card[] = [], threadId?: string): Promise<Message | string | null> {
+  async createBotMessage(roomId: RoomId, { bot, authorizedAt }: BotAccess, markup: string, cards: Card[] = [], threadId?: string, alsoSend = false): Promise<Message | string | null> {
     return this.serially(async () => {
       const now = new Date().toISOString();
       if (await this.revocationsFor(roomId).refuse([bot.id], authorizedAt)) return null;
       const store = this.storeFor(roomId);
-      const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, false);
+      const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, alsoSend);
       if (inThread === null) return null;
       const body = await this.prepareWithCards(markup, cards);
       if (typeof body === "string") return body;
@@ -1124,7 +1124,7 @@ export class ChatRoom extends DurableObject<Env> {
    * Answers the message, or `NOT_FOUND` when the room turns the bot away, as `createBotMessage` does, or
    * has no such upload, message or thread, and `FORBIDDEN` when the message is someone else's.
    */
-  async finishBotUpload(roomId: RoomId, { bot, authorizedAt }: BotAccess, { key, file }: KeptFile, messageId?: string, threadId?: string): Promise<Message | string> {
+  async finishBotUpload(roomId: RoomId, { bot, authorizedAt }: BotAccess, { key, file }: KeptFile, messageId?: string, threadId?: string, alsoSend = false): Promise<Message | string> {
     return this.serially(async () => {
       const now = new Date().toISOString();
       if (await this.revocationsFor(roomId).refuse([bot.id], authorizedAt)) return NOT_FOUND;
@@ -1132,7 +1132,7 @@ export class ChatRoom extends DurableObject<Env> {
       if (blob?.uploaderId !== bot.id) return NOT_FOUND;
       const store = this.storeFor(roomId);
       if (messageId === undefined) {
-        const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, false);
+        const inThread = threadId === undefined ? undefined : await this.inThread(store, threadId, alsoSend);
         if (inThread === null) return NOT_FOUND;
         return this.postFile(store, bot, blob, this.streamed(roomId, blob, file, now), now, { inThread });
       }

@@ -212,13 +212,15 @@ function segmentText(segment: string): string {
  * message, as `create` posts `raw_request_body`, or the file a form sends as `attachment`, answering 201
  * with where the message is. With `?thread=<message id>`, as the address a delivery of a reply in a
  * thread gives (webhooks.ts), it goes in that message's thread, or answers an empty 404 when the room has
- * no such thread.
+ * no such thread. With `&also_send=1` (or `true`), the reply is also sent to the room's main timeline.
  */
 async function createMessage(request: Request, env: Env, roomId: RoomId, key: string): Promise<Response> {
   const access = await botIn(env, roomId, key);
   if (access instanceof Response) return access;
-  const threadId = present(urlOf(request).searchParams.get("thread"));
-  const formAnswer = await withForm(request, (form) => createFileMessage(request, env, roomId, key, access, form, threadId));
+  const params = urlOf(request).searchParams;
+  const threadId = present(params.get("thread"));
+  const alsoSend = threadId !== undefined && isTruthy(params.get("also_send"));
+  const formAnswer = await withForm(request, (form) => createFileMessage(request, env, roomId, key, access, form, threadId, alsoSend));
   if (formAnswer) return formAnswer;
   const markup = await bodyMarkup(request);
   if (markup === null) return exception(413);
@@ -229,7 +231,7 @@ async function createMessage(request: Request, env: Env, roomId: RoomId, key: st
   if (arrived instanceof Response) return arrived;
   // `raw_request_body.blank?`: empty or only spaces.
   if (markup.trim() === "") return head(422);
-  const created = await env.CHAT_ROOM.getByName(roomId).createBotMessage(roomId, arrived, markup, [], threadId);
+  const created = await env.CHAT_ROOM.getByName(roomId).createBotMessage(roomId, arrived, markup, [], threadId, alsoSend);
   if (!created) return head(404);
   if (typeof created === "string") return unprocessable(created);
   return createdAt(request, arrived, created);
@@ -327,10 +329,19 @@ const createdAt = (request: Request, { customDomain }: BotKeyAccess, message: Me
  * Posts the file `form` sends as `attachment` as the bot's message, answering as a post of text does. A
  * form with no file posts nothing, an empty 422.
  */
-async function createFileMessage(request: Request, env: Env, roomId: RoomId, key: string, access: BotKeyAccess, form: FormReader, threadId?: string): Promise<Response> {
+async function createFileMessage(
+  request: Request,
+  env: Env,
+  roomId: RoomId,
+  key: string,
+  access: BotKeyAccess,
+  form: FormReader,
+  threadId?: string,
+  alsoSend = false,
+): Promise<Response> {
   const attachment = await attachmentIn(form);
   if (attachment?.kind !== "file") return attachment?.kind === "text" ? unprocessable(NOT_A_FILE) : head(422);
-  const created = await postFile(env, roomId, key, access, form, attachment, undefined, threadId);
+  const created = await postFile(env, roomId, key, access, form, attachment, undefined, threadId, alsoSend);
   if (created instanceof Response) return created;
   return typeof created === "string" ? head(404) : createdAt(request, access, created);
 }
@@ -473,6 +484,7 @@ async function postFile(
   { filename, contentType }: { filename: string; contentType: string | null },
   messageId?: string,
   threadId?: string,
+  alsoSend = false,
 ): Promise<Message | string | Response> {
   const files = env.FILES;
   if (!files) return noStorage();
@@ -489,7 +501,7 @@ async function postFile(
   const kept = { key: started.key, file: await withPreview(env, files, started.key, filename, stored) };
   // Again now the file has arrived, as `createMessage` checks text.
   const arrived = await botIn(env, roomId, key);
-  const finished = arrived instanceof Response ? arrived : await room.finishBotUpload(roomId, arrived, kept, messageId, threadId);
+  const finished = arrived instanceof Response ? arrived : await room.finishBotUpload(roomId, arrived, kept, messageId, threadId, alsoSend);
   // A file that isn't posted goes from R2 at once, since a room deleted meanwhile had R2 delete its files
   // before this one was there. The room's alarm forgets the upload, as it does a browser's never finished.
   if (finished instanceof Response || typeof finished === "string") await files.delete([objectKey(started.key), previewKey(started.key)]);
@@ -616,6 +628,9 @@ async function rendered(value: unknown, status: 200 | 201): Promise<Response> {
 
 /** A parameter as Rails reads a `present?` one: absent when it's missing or blank. */
 const present = (value: string | null) => (value === null || value.trim() === "" ? undefined : value);
+
+/** A boolean query flag (`1` or `true`, case-insensitive). */
+const isTruthy = (value: string | null) => value === "1" || value?.toLowerCase() === "true";
 
 /**
  * Where the next page starts, as `set_pagination_headers` says: when `after` was asked for, even with
