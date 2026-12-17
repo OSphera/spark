@@ -112,7 +112,7 @@ function showPage(shown = account, rooms: SidebarRoom[] | null = null, platform:
       </PeopleContext>
     </AccountContext>
   );
-  const { rerender } = render(page(rooms));
+  const { rerender, unmount } = render(page(rooms));
   return {
     onSignOut,
     onDeleteAccount,
@@ -120,6 +120,7 @@ function showPage(shown = account, rooms: SidebarRoom[] | null = null, platform:
     answered,
     soundsAnswered,
     user: userEvent.setup(),
+    unmount,
     showRooms: (listed: SidebarRoom[]) => rerender(page(listed)),
     showPeople: (people: People) => rerender(page(rooms, people)),
     /** Has the sidebar list the people `blocked` names as blocked, with the people directory listing `people`. */
@@ -849,12 +850,41 @@ describe("Single sign-on connection", () => {
     expect(screen.queryByRole("button", { name: /Connect Commonsfield/ })).not.toBeInTheDocument();
   });
 
-  it("flashes the connect outcome on arrival and clears sso_connect from the address", async () => {
+  it("waits for the profile to confirm connected before flashing the connected notice, and clears sso_connect from the address", async () => {
     history.replaceState(null, "", "/users/me/profile?sso_connect=connected");
-    serve({ loaded: () => Response.json({ profile: { ...profile, sso: { name: "Commonsfield", connected: true } }, transferId: LOADED_LINK } satisfies ProfileAnswer) });
+    let resolveProfile!: (response: Response) => void;
+    serve({ loaded: () => new Promise<Response>((resolve) => (resolveProfile = resolve)) });
     showPage();
-    expect(await screen.findByText(SSO_CONNECT_OUTCOMES.connected)).toBeInTheDocument();
+
+    // Before the profile loads, the URL parameter alone must never flash "connected".
     expect(location.search).toBe("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(SSO_CONNECT_OUTCOMES.connected)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveProfile(Response.json({ profile: { ...profile, sso: { name: "Commonsfield", connected: true } }, transferId: LOADED_LINK } satisfies ProfileAnswer));
+    });
+    expect(await screen.findByText(SSO_CONNECT_OUTCOMES.connected)).toBeInTheDocument();
+    expect(screen.getByText(/Connected to Commonsfield/)).toBeInTheDocument();
+  });
+
+  it("never flashes connected when sso_connect=connected or already_connected arrives on an unconnected or non-SSO profile", async () => {
+    for (const outcome of ["connected", "already_connected"] as const) {
+      for (const sso of [{ name: "Commonsfield", connected: false }, undefined] as const) {
+        history.replaceState(null, "", `/users/me/profile?sso_connect=${outcome}`);
+        serve({
+          loaded: () => Response.json({ profile: { ...profile, ...(sso ? { sso } : {}) }, transferId: LOADED_LINK } satisfies ProfileAnswer),
+        });
+        const { unmount } = showPage();
+        await loaded();
+        expect(location.search).toBe("");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(screen.queryByText(SSO_CONNECT_OUTCOMES[outcome])).not.toBeInTheDocument();
+        expect(screen.queryByText(/Connected to/)).not.toBeInTheDocument();
+        if (sso) expect(screen.getByRole("button", { name: "Connect Commonsfield" })).toBeInTheDocument();
+        unmount();
+      }
+    }
   });
 
   it("flashes an alert when connecting failed or was already taken and clears the address", async () => {

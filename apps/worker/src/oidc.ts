@@ -162,7 +162,7 @@ export const scopesFor = (discovery: Discovery, extra: string[]) =>
 export async function authorizationUrl(
   client: OidcClient,
   discovery: Discovery,
-  { redirectUri, state, nonce, verifier, scopes }: { redirectUri: string; state: string; nonce: string; verifier: string; scopes: string[] },
+  { redirectUri, state, nonce, verifier, scopes, prompt }: { redirectUri: string; state: string; nonce: string; verifier: string; scopes: string[]; prompt?: string },
 ): Promise<string> {
   const url = new URL(discovery.authorizationEndpoint);
   url.searchParams.set("response_type", "code");
@@ -173,6 +173,7 @@ export async function authorizationUrl(
   url.searchParams.set("nonce", nonce);
   url.searchParams.set("code_challenge", await codeChallengeOf(verifier));
   url.searchParams.set("code_challenge_method", "S256");
+  if (prompt) url.searchParams.set("prompt", prompt);
   return url.href;
 }
 

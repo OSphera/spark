@@ -161,11 +161,18 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
   const { platform } = usePush();
   useTitle(me.name);
 
+  /** A connect outcome from the address that claims the account is connected, held until the profile itself confirms it. */
+  const pendingConnectNotice = useRef<ReturnType<typeof ssoConnectOutcomeOnArrival>>(null);
+
   useEffect(() => {
     const arrived = ssoConnectOutcomeOnArrival();
     if (!arrived) return;
     forgetSsoConnectOutcome();
-    flash(arrived.outcome === "connected" ? "notice" : "alert", arrived.message);
+    if (arrived.outcome === "connected" || arrived.outcome === "already_connected") {
+      pendingConnectNotice.current = arrived;
+      return;
+    }
+    flash("alert", arrived.message);
   }, [flash]);
 
   useEffect(() => {
@@ -179,6 +186,11 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
         showAnswer(answer);
         // Spark (OSphera/spark#4): the profile's answer levels, your apps and your outside AI sections are gone.
         setAgents(answer.profile.agents ?? null);
+        const pending = pendingConnectNotice.current;
+        if (pending) {
+          pendingConnectNotice.current = null;
+          if (answer.profile.sso?.connected) flash(pending.outcome === "connected" ? "notice" : "alert", pending.message);
+        }
       },
       (error: unknown) => {
         // A page left before its profile loads only reports a session that's ended, which goes to sign in.
@@ -186,7 +198,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
       },
     );
     return () => void (stopped = true);
-  }, [onFailed]);
+  }, [onFailed, flash]);
 
   // The picked photo's address is let go of once the saved one takes its place.
   useEffect(() => () => void (picked && URL.revokeObjectURL(picked)), [picked]);

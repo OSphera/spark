@@ -116,8 +116,8 @@ export async function startSsoSignIn(request: Request, env: Env): Promise<Respon
  * `POST /api/users/me/sso/connect`: starts connecting the signed-in non-guest member's existing account
  * to an account at the workspace's single sign-on provider. Keeps a random state, nonce, PKCE verifier
  * and this user's id in the HttpOnly state cookie (`connecting: true`), and answers the provider's
- * authorization URL for the profile page to navigate to. Protected against cross-site requests by
- * `/api/*`'s `isCrossSite` check.
+ * authorization URL (with `prompt=consent` so the provider always confirms who is connecting afresh)
+ * for the profile page to navigate to. Protected against cross-site requests by `/api/*`'s `isCrossSite` check.
  */
 export async function startSsoConnect(request: Request, env: Env): Promise<Response> {
   const credentials = await credentialsOf(request, env);
@@ -137,6 +137,7 @@ export async function startSsoConnect(request: Request, env: Env): Promise<Respo
     nonce,
     verifier,
     scopes: ready.provider.scopes,
+    prompt: "consent",
   });
   const cookie = stateCookie(
     request,

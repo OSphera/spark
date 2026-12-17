@@ -1880,6 +1880,23 @@ describe("Connecting an existing account to single sign-on", () => {
     return callback(params, `${session.cookie}; ${cookie}`);
   }
 
+  it("asks the provider for fresh consent with prompt=consent on Connect only, leaving regular SSO sign-in without prompt", async () => {
+    await setUpWithSso();
+    const graceSession = await joinAsGrace();
+
+    const connectStarted = await api(SSO_CONNECT_PATH, { method: "POST", headers: as(graceSession) });
+    expect(connectStarted.status, await connectStarted.clone().text()).toBe(200);
+    const { location: connectLocation } = (await connectStarted.json()) as SsoConnectStarted;
+    const connectUrl = new URL(connectLocation);
+    expect(`${connectUrl.origin}${connectUrl.pathname}`).toBe(AUTHORIZE);
+    expect(connectUrl.searchParams.get("prompt")).toBe("consent");
+
+    const signInStarted = await page(ssoSignInPath("/rooms/1"));
+    expect(signInStarted.status).toBe(302);
+    const signInUrl = new URL(signInStarted.headers.get("Location")!);
+    expect(signInUrl.searchParams.has("prompt")).toBe(false);
+  });
+
   it("connects an existing member's account without altering it, lets them sign in with SSO even while ssoJoin is off, and shows connected on their profile", async () => {
     const administrator = await setUp();
     const graceSession = await joinAsGrace();
