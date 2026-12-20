@@ -41,6 +41,7 @@ import { RoomView, type RoomViewHandle } from "./room-view";
 import { OpenSearchContext, SearchBox, type SearchBoxOptions } from "./search-box";
 import { SettingsLayout, settingsSectionOf, type SettingsPlace } from "./settings-navigation";
 import { Sidebar } from "./sidebar";
+import { SidebarDivider } from "./sidebar-divider";
 import { TopBar } from "./top-bar";
 import { UpdatedNotice } from "./updated-notice";
 import { WelcomePage } from "./welcome-page";
@@ -965,8 +966,9 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
             <div className="contents max-md:hidden [&>*]:row-span-2" onClick={showAllForLink}>
               {rail}
               {!settings && (
-                <aside aria-label="Conversations" className="min-h-0 overflow-hidden border-r">
+                <aside aria-label="Conversations" className="relative min-h-0 overflow-hidden border-r">
                   {sidebar}
+                  <SidebarDivider />
                 </aside>
               )}
             </div>

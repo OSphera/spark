@@ -403,15 +403,19 @@
 }
 
 /*
- * The sidebar's width, which `narrow:` takes from 280px to 230px, where the drawer keeps 280px, and the
- * top bar's height, which `touch:` takes from 44px to 52px, for buttons as big as fingers, and which is
- * nothing where `no-top-bar:` leaves the bar out.
+ * The sidebar's width, which `narrow:` takes from 280px to 230px, where the drawer keeps 280px, unless
+ * someone has dragged its divider (`sidebar-divider.tsx`) beside the room, and the top bar's height,
+ * which `touch:` takes from 44px to 52px, for buttons as big as fingers, and which is nothing where
+ * `no-top-bar:` leaves the bar out.
  */
 :root {
   --sidebar-width: 280px;
   --top-bar-height: 44px;
+  @variant md {
+    --sidebar-width: var(--dragged-sidebar-width, 280px);
+  }
   @variant narrow {
-    --sidebar-width: 230px;
+    --sidebar-width: var(--dragged-sidebar-width, 230px);
   }
   @variant touch {
     --top-bar-height: 52px;
