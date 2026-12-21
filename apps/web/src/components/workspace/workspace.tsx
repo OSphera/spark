@@ -966,7 +966,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
             )}
           >
             <div className="contents max-md:hidden [&>*]:row-span-2" onClick={showAllForLink}>
-              {!framed && rail}
+              {framed ? <div aria-hidden="true" /> : rail}
               {!settings && (
                 <aside aria-label="Conversations" className="min-h-0 overflow-hidden border-r">
                   {sidebar}
