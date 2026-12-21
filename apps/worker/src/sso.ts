@@ -88,6 +88,9 @@ async function signInAt(request: Request, provider: SsoProvider, discovery: Disc
  * home, and while it isn't offered (`Workspace.offersSsoSignIn`), back to sign in, which says single
  * sign-on is off, or isn't set up, or didn't work while the provider doesn't answer.
  */
+/** Sentinel return path inside the signed state cookie meaning "return to the steward-configured framing site's /chat". */
+const SITE_CHAT_RETURN = "/__site_chat__";
+
 export async function startSsoSignIn(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET") return notFound(request);
   const account = await workspace(env).account();
@@ -101,7 +104,9 @@ export async function startSsoSignIn(request: Request, env: Env): Promise<Respon
   if (origin !== url.origin) return redirect(new URL(`${url.pathname}${url.search}`, origin).href);
   const discovery = await discoveryOf(provider);
   if (!discovery) return backToSignIn(request, "failed");
-  const { location, cookie } = await signInAt(request, provider, discovery, origin, returnPathOf(url.searchParams.get("return_to"), origin));
+  const fromSite = url.searchParams.get("from_site") === "1" && (await workspace(env).framingSite()) !== null;
+  const returnPath = fromSite ? SITE_CHAT_RETURN : returnPathOf(url.searchParams.get("return_to"), origin);
+  const { location, cookie } = await signInAt(request, provider, discovery, origin, returnPath);
   return redirect(location, cookie);
 }
 
@@ -157,10 +162,14 @@ async function signedInWithSso(request: Request, env: Env): Promise<Response> {
   const token = newSessionToken();
   const digest = await tokenDigest(token, env.SESSION_SECRET);
   const user = await workspace(env).signInElsewhere(provider.issuer, member, begun.begunAt, digest, clientOf(request), keeping);
+  if (kept.returnPath === SITE_CHAT_RETURN && (user === "joined" || typeof user !== "string")) {
+    const site = await workspace(env).framingSite();
+    if (site !== null) return redirect(`${site}/chat`, sessionCookie(request, token));
+  }
   // Someone new chooses how people here see them first.
-  if (user === "joined") return redirect(new URL(welcomePath(kept.returnPath), request.url).href, sessionCookie(request, token));
+  if (user === "joined") return redirect(new URL(welcomePath(kept.returnPath === SITE_CHAT_RETURN ? "/" : kept.returnPath), request.url).href, sessionCookie(request, token));
   if (typeof user === "string") return backToSignIn(request, user);
-  return redirect(new URL(kept.returnPath, request.url).href, sessionCookie(request, token));
+  return redirect(new URL(kept.returnPath === SITE_CHAT_RETURN ? "/" : kept.returnPath, request.url).href, sessionCookie(request, token));
 }
 
 /** The answer to a back-channel logout, which no cache keeps, as the spec has it. */
