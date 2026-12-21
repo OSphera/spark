@@ -331,9 +331,9 @@ describe("Sign in with single sign-on", () => {
     history.replaceState(null, "", "/session/new?sso=taken_only");
     const only = { ...offered, guestSignIn: true, passwordResetCodes: true, account: { ...offered.account, openSignUp: true, ssoOnly: true } };
     render(<SignInPage workspace={only} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
-    expect(screen.getByRole("heading", { name: "Sign in to Spark" })).toBeInTheDocument();
-    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Skip to main content", "Sign in with Acme"]);
-    expect(screen.getByRole("link", { name: "Sign in with Acme" })).toHaveAttribute("href", "/auth/sso?return_to=%2Frooms%2Fabc");
+    expect(screen.getByRole("heading", { name: "Spark" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Skip to main content", "Continue with Acme"]);
+    expect(screen.getByRole("link", { name: "Continue with Acme" })).toHaveAttribute("href", "/auth/sso?return_to=%2Frooms%2Fabc");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
