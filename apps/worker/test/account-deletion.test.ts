@@ -223,9 +223,11 @@ describe("Delete my account", () => {
       now,
     );
     await workspaceSql("INSERT INTO identities (issuer, subject, user_id, created_at, updated_at) VALUES ('https://fernwood.memberful.com', '42', ?, ?, ?)", member.user.id, now, now);
+    await workspaceSql("INSERT INTO identity_grants (id, issuer, subject, refresh_token, refresh_due_at, kept_at) VALUES ('theirs', 'https://fernwood.memberful.com', '42', 'sealed', 4102444800000, 1), ('someone-elses', 'https://fernwood.memberful.com', '43', 'sealed', 4102444800000, 1)");
 
     await deleteGraces(member);
     for (const table of ["favorites", "recent_searches", "push_subscriptions", "identities", "sessions"]) expect(await rowsOf(table, member.user.id), table).toBe(0);
+    expect(await workspaceSql("SELECT id FROM identity_grants")).toEqual([{ id: "someone-elses" }]);
     // Their DMs keep them, so the people in them still see whom they were with.
     expect(((await workspaceSql("SELECT room_id FROM memberships WHERE user_id = ?", member.user.id)) as Array<{ room_id: string }>).map(({ room_id }) => room_id)).toEqual([dm]);
   });

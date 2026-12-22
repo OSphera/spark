@@ -29,7 +29,7 @@ schema is in `apps/worker/search-migrations/`, which only the index applies, lis
 `SEARCH_MIGRATIONS`.
 
 So far rooms keep `messages`, `boosts`, `revocations`, `room_events`, `unindexed_messages`,
-`message_deletions`, `blobs`, `waiting_calls` and `scheduled_messages`, the Workspace keeps `accounts`, `users`, `sessions`, `session_addresses`, `identities`,
+`message_deletions`, `blobs`, `waiting_calls` and `scheduled_messages`, the Workspace keeps `accounts`, `users`, `sessions`, `session_addresses`, `identities`, `identity_grants`,
 `pending_identities`, `membership_checks`, `membership_catch_ups`, `push_subscriptions`, `webhooks`,
 `bans`, `email_links`, `email_link_requests`, `password_resets`, `searches`, `recent_searches`, `rooms`, `sections`,
 `memberships`, `favorites`, `blocks`, `reports`, `pending_revocations`, `pending_purges`, `pending_reindexes`, `pending_readers`,
@@ -767,18 +767,30 @@ Objects, D1 or speed call for something else.
   beside `sso_join`. Ember's `sso_sign_in`, and the card's `links_verified_emails`, which linked an
   address the provider verified by `users.email_verified_at`, are ignored: Spark links nobody by
   email address.
-  Workspace migration 0079 adds what Memberful lacks. `identities.refresh_token` keeps the refresh
-  token each sign-in gave, sealed, and `refresh_due_at`, which an index serves, keeps when the
-  Workspace's alarm next asks the provider with it, without a queue. Settling one checks that the
-  token is still the one it asked with, so a sign-in meanwhile keeps its own. Once the provider refuses
-  it, or hasn't answered in a day, the token goes while `refresh_failing_since` stays, until the next
-  sign-in there, or, once it's no longer the provider, the next sign-in at all, and meanwhile the keys of that person's agents aren't taken, unless they have a
-  password. `sessions.identity_issuer`
-  and `identity_sid` say which provider and which of its sessions signed a session in, indexed
-  together, so a back-channel logout ends just those, or, by subject, the sessions any of that
-  account's sign-ins started, which a password's sessions never are. `identities.via` says which way
-  each account signs in, `memberful` for those from before, so the Memberful site Set up Memberful
-  keeps, while people are linked at it, is never a provider's issuer.
+  Workspace migration 0079 adds what Memberful lacks. Migration pk-0007 keeps the refresh token each
+  sign-in gave in `identity_grants`, sealed, a row for each of the provider's sessions, or for each
+  sign-in at a provider that names none, and `sessions.identity_grant` says which row a session came
+  with, as does one that its sign-in link started. `refresh_due_at`, which an index serves, keeps
+  when the Workspace's alarm next asks the provider with it, without a queue. Settling one checks
+  that the token is still the one it asked with, so a sign-in meanwhile, which puts its own in the
+  row, keeps it. Once the provider refuses one, or hasn't answered in a day, the row goes, with its
+  sessions and no others, in one batch. When it was the account's last, the rest of the sessions the
+  account signed in go too, and `identities.refresh_failing_since` keeps since when, until the next
+  sign-in there, or, once it's no longer the provider, the next sign-in at all, and meanwhile the
+  keys of that person's agents aren't taken, unless they have a password. So a row with no session
+  left isn't asked about while the account has another that is, its `refresh_due_at` null, and waits
+  for that one to be refused, when it says whether the provider still vouches for its person. An
+  account keeps the latest five of those, by `kept_at`, when its sign-in was, which signing in again
+  from the same session there renews. A back-channel logout that names the session sets it to 0, so
+  that every other comes first, but the row stays, since the refusal of an account's last is what
+  says it was removed. Migration 0079 kept one token for each account, in `identities.refresh_token`
+  and `refresh_due_at`, which the alarm, or the next sign-in, moves to a row for all the sessions
+  that have none, since on D1 the migration runs while the Worker from before still writes them.
+  `sessions.identity_issuer` and `identity_sid` say which provider and which of its sessions signed a
+  session in, indexed together, so a back-channel logout ends just those, or, by subject, the
+  sessions any of that account's sign-ins started, which a password's sessions never are.
+  `identities.via` says which way each account signs in, `memberful` for those from before, so the
+  Memberful site Set up Memberful keeps, while people are linked at it, is never a provider's issuer.
 - **Memberships are asked about, not taken from webhooks.** Memberful sends its webhooks in no
   particular order, so one only queues a check of a linked member in `membership_checks` (workspace
   migration 0038), keyed by issuer and subject, as `identities` is, which the Workspace's alarm asks
