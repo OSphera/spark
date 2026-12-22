@@ -15,8 +15,9 @@ import {
 import { ssoSignInPath } from "@ember/protocol/sso";
 import { AuthAlternative } from "@/components/auth-alternative";
 import { AUTH_FORM, AuthCard, AuthHeading, AuthPage, Problem, type SignedOutWorkspace } from "@/components/auth-page";
-import { FIELD_INPUT, Field, SubmitButton } from "@/components/field";
+import { FIELD_INPUT, Field, PRIMARY_BUTTON, SubmitButton } from "@/components/field";
 import { GuestSignIn } from "@/components/guest-sign-in";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTitle } from "@/hooks/use-title";
 import { ApiError, signIn } from "@/lib/api";
@@ -30,7 +31,8 @@ import { forgetSsoProblem, ssoProblemOnArrival } from "@/lib/sso";
 // signing in with the provider under the form, and says why a sign-in there that came back here didn't
 // sign anyone in. While anyone may sign up, it links to the page for that, and it says why a way to join
 // that's off sent someone here. While Ember can send email, the form links to resetting a forgotten
-// password with a code Ember emails.
+// password with a code Ember emails. While single sign-on is the only way in, signing in with the provider
+// is all it offers.
 
 /**
  * The answers that refuse a sign-in, each for a reason the person can act on: a wrong email address or
@@ -70,6 +72,8 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
     } catch (error) {
       setBusy(false);
       if (!(error instanceof ApiError)) return setProblem("Couldn't reach Spark. Check your connection and try again.");
+      // Single sign-on became the only way in since the page loaded.
+      if (error.status === 403) return setProblem(error.message);
       if (!REFUSALS.has(error.status)) return setProblem(SIGN_IN_FAILED);
       if (passwordInput.current) passwordInput.current.value = "";
       setRefusal(error.status === 429 ? SIGN_IN_LIMITED : SIGN_IN_REJECTED);
@@ -78,6 +82,21 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
     }
   }
 
+  if (workspace.account.ssoOnly) {
+    return (
+      <AuthPage workspace={workspace}>
+        {problem && <Problem>{problem}</Problem>}
+        <AuthCard>
+          <AuthHeading title={`Sign in to ${workspace.account.name}`} logo={workspace.account.logo}>Welcome back. Pick up the conversation.</AuthHeading>
+          {workspace.signInWithSso !== null && (
+            <Button asChild className={PRIMARY_BUTTON}>
+              <a href={ssoSignInPath(returnPath())}>Sign in with {workspace.signInWithSso}</a>
+            </Button>
+          )}
+        </AuthCard>
+      </AuthPage>
+    );
+  }
   return (
     <AuthPage workspace={workspace}>
       {problem && <Problem>{problem}</Problem>}

@@ -25,7 +25,7 @@ async function sessionIdOf(session: Session): Promise<string> {
 }
 
 /** The sign-in link `session`'s profile gives them. */
-const yourTransferId = async (session: Session) => ((await (await api("/api/users/me/profile", { headers: as(session) })).json()) as ProfileAnswer).transferId;
+const yourTransferId = async (session: Session) => ((await (await api("/api/users/me/profile", { headers: as(session) })).json()) as ProfileAnswer).transferId!;
 
 /** What someone's page tells `viewer` about `userId`. */
 const personAnswer = async (viewer: Session, userId: UserId) => (await (await api(`/api/users/${userId}`, { headers: as(viewer) })).json()) as PersonAnswer;
@@ -104,7 +104,7 @@ describe("Private sign-in link", () => {
     expect(await transferOf(await yourTransferId(administrator), SECRET, Date.now())).toEqual(yours);
 
     const saved = (await (await api("/api/users/me/profile", { method: "PATCH", headers: as(administrator), body: JSON.stringify({ bio: "Countess" }) })).json()) as ProfileAnswer;
-    expect(await transferOf(saved.transferId, SECRET, Date.now())).toEqual(yours);
+    expect(await transferOf(saved.transferId!, SECRET, Date.now())).toEqual(yours);
   });
 
   it("comes with the page of anyone active who isn't a bot, themselves included, for administrators only", async () => {
@@ -230,7 +230,7 @@ describe("Private sign-in link", () => {
     // The session one of them started ends with her other sessions, and none starts another.
     expect(await whoIs(opened.cookie)).toBe(401);
     for (const [i, transferId] of before.entries()) await expectRefused(await transfer(transferId), `link ${i}`);
-    for (const transferId of [((await saved.json()) as ProfileAnswer).transferId, ...(await links())]) expect((await transfer(transferId)).status).toBe(201);
+    for (const transferId of [((await saved.json()) as ProfileAnswer).transferId!, ...(await links())]) expect((await transfer(transferId)).status).toBe(201);
     expect(await whoIs(administrator.cookie)).toMatchObject({ id: administrator.user.id });
   });
 

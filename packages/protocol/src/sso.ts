@@ -82,6 +82,12 @@ export const SSO_LOGOUT_PATH = "/auth/sso/backchannel_logout";
 /** Where Set up single sign-on saves the provider, and turning it off forgets it. */
 export const SSO_SETTINGS_PATH = "/api/account/sso";
 
+/**
+ * Where an administrator makes the provider the only way in, Single sign-on only, with a `POST`, which
+ * answers the account as it is then. Nothing here turns it off again: only the deployment's `SSO_ONLY` does.
+ */
+export const SSO_ONLY_PATH = "/api/account/sso/only";
+
 /** Signing in with the provider, coming back to `returnTo`, a page of the workspace, once signed in, or home without one. */
 export const ssoSignInPath = (returnTo: string | null) => (returnTo === null ? SSO_SIGN_IN_PATH : `${SSO_SIGN_IN_PATH}?return_to=${encodeURIComponent(returnTo)}`);
 
@@ -99,6 +105,8 @@ export const SSO_SIGN_IN_PROBLEMS = {
    * linked by it, so whoever has it signs in as they always have.
    */
   taken: "An account with your email address already exists. Sign in with your password instead.",
+  /** The same, while single sign-on is the only way in, when nobody signs in with a password. */
+  taken_only: "An account with your email address already exists. Contact an administrator.",
   /** Someone new signed in while an administrator has joining with single sign-on off. */
 
   off: "New members can't join with single sign-on.",
@@ -126,6 +134,18 @@ export const PASSWORD_WITH_SSO = "You sign in with single sign-on, so there's no
 
 /** Why single sign-on can't be turned on yet. */
 export const SSO_SETUP_NEEDED = "Set up single sign-on first.";
+
+/** Why anyone who tries another way in is turned away while single sign-on is the only one. */
+export const SSO_SIGN_IN_NEEDED = "Sign in with single sign-on. It's the only way to sign in here.";
+/** Why inviting someone by email is refused then. */
+export const SSO_ONLY_INVITATIONS = "Single sign-on is the only way in, so invitations are off. Give people access at your provider.";
+/** Why a session the provider didn't start can't make it the only way in: whoever did would be signed out, and might not get back in. */
+export const SSO_ONLY_SIGN_IN_FIRST = "Sign in with single sign-on first, as an administrator, so you know you can get back in.";
+/** Why it can't be turned on while the deployment's `SSO_ONLY` is off. */
+export const SSO_ONLY_HELD_OFF = "This deployment has Single sign-on only turned off. Remove its SSO_ONLY secret first.";
+/** Why the provider can't be removed, nor its issuer changed, while it's the only way in. */
+export const SSO_ONLY_KEEPS_PROVIDER = "Single sign-on is the only way in, so its provider can't be removed or given another issuer.";
+
 /** What the Single sign-on card tells anyone but an administrator. */
 export const SSO_FORBIDDEN = "Only administrators can set up single sign-on";
 

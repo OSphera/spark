@@ -98,13 +98,15 @@ const SETUP_TOKEN = /^[0-9a-f]{64}$/;
 const inPublicLog = () => (!!process.env.CI || !process.stdout.isTTY) && !process.env.WORKERS_CI;
 
 /**
- * The single sign-on provider's issuer and the app registered there, a Turnstile widget's keys, and a
- * Resend API key, which only the deployer can give.
+ * The single sign-on provider's issuer and the app registered there, whether it may be the only way in
+ * (`SSO_ONLY`, which as "off" turns that off), a Turnstile widget's keys, and a Resend API key, which
+ * only the deployer can give.
  */
 const GIVEN_KEYS = [
   "SSO_ISSUER",
   "SSO_CLIENT_ID",
   "SSO_CLIENT_SECRET",
+  "SSO_ONLY",
   "TURNSTILE_SITE_KEY",
   "TURNSTILE_SECRET_KEY",
   "RESEND_API_KEY",

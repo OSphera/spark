@@ -264,7 +264,7 @@ describe("Reset a password from the server", () => {
     await setUp();
     const member = await joinAsGrace();
     const found = await workspaceStub().beginSignIn("203.0.113.251", grace.emailAddress);
-    if (!found || found === "limited") throw new Error("Grace wasn't found");
+    if (!found || typeof found === "string") throw new Error("Grace wasn't found");
 
     expect((await recover({ emailAddress: grace.emailAddress, password: "new password" })).status).toBe(200);
     const laptop = await credentialsFor(newSessionToken(), new Request(origin), env as unknown as Env);

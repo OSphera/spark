@@ -11,11 +11,17 @@ import { BUTTON } from "./email-settings";
 // (`SsoSetup`) has the provider's issuer and the keys of the app registered there, or the deployment's
 // secrets give them. Turning it on before then opens the setup, as switches open setup that's missing,
 // as the project's owner asked (2026-10-26), and goes on once it's saved. Laid out as the other ways'
-// cards are, with Change settings and Remove under its switch.
+// cards are, with Change settings and Remove under its switch, then Single sign-on only, which makes the
+// provider the only way in. Only the deployment turns that off again, so its switch asks first and then
+// stays on.
 
 /** What removing the provider asks first, since it turns single sign-on off. */
 export const CONFIRM_FORGET_SSO =
   "Remove single sign-on? No one will be able to sign in with your provider until you set it up again.";
+
+/** What turning on Single sign-on only asks first, since no one can turn it off here. */
+export const CONFIRM_SSO_ONLY =
+  "Make single sign-on the only way in? Everyone who signed in another way is signed out now, and can't sign in again with a password, a link or an invitation. You can't turn this off here: it takes setting the SSO_ONLY secret to off where Spark is deployed.";
 
 const NOTE = "text-[0.8em] text-muted-foreground max-md:text-[12px]";
 
@@ -31,15 +37,21 @@ interface Props {
   onSetUp: (then?: () => void) => void;
   /** Shows the provider as removing it left it: the deployment's secrets', if they give one. */
   onForgotten: (sso: SsoSettings | null) => void;
+  /** Whether the provider is the only way in. */
+  only: boolean;
+  /** Makes it the only way in, then calls `settled`, whether it did or not. */
+  onOnly: (settled: () => void) => void;
   /** Says why removing it failed, as the workspace's alerts do. */
   onFailed: (error: unknown) => void;
 }
 
 /**
  * Single sign-on, for administrators: its switch, then, once the provider is set up, which one it is,
- * Change settings, and Remove, unless the deployment's secrets give it.
+ * Change settings, and Remove, unless the deployment's secrets give it or it's the only way in, and
+ * Single sign-on only.
  */
-export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside = null, onSetUp, onForgotten, onFailed }: Props) {
+export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside = null, onSetUp, onForgotten, only, onOnly, onFailed }: Props) {
+  const [turningOnly, setTurningOnly] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const mounted = useMounted();
   // On without a provider, as once the deployment's secrets that gave it are gone, which only turning it off mends.
@@ -64,6 +76,12 @@ export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside =
         onFailed(error);
       },
     );
+  };
+
+  const turnOnOnly = () => {
+    if (only || turningOnly || !confirm(CONFIRM_SSO_ONLY)) return;
+    setTurningOnly(true);
+    onOnly(() => mounted.current && setTurningOnly(false));
   };
 
   return (
@@ -102,11 +120,26 @@ export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside =
           <button type="button" onClick={() => onSetUp()} disabled={forgetting} className={BUTTON}>
             Change settings
           </button>
-          {sso.source === "saved" && (
+          {sso.source === "saved" && !only && (
             <button type="button" onClick={forget} disabled={forgetting} className={BUTTON}>
               Remove
             </button>
           )}
+        </div>
+      )}
+      {sso !== null && setAside === null && (
+        <div className="flex items-center gap-x-[1ch] gap-y-4 border-t pt-3">
+          <div className="min-w-0 flex-1">
+            <h4 id="sso-only-heading" className="font-semibold">
+              Single sign-on only
+            </h4>
+            <p id="sso-only-description" className={NOTE}>
+              {only
+                ? "Everyone signs in at your provider, and no other way in works. To turn this off, set the SSO_ONLY secret to off where Spark is deployed."
+                : "Make your provider the only way in. Passwords, links, invitations and guests stop working, and only your deployment can turn this off again."}
+            </p>
+          </div>
+          <Switch checked={only || turningOnly} onCheckedChange={turnOnOnly} disabled={only || turningOnly} aria-labelledby="sso-only-heading" aria-describedby="sso-only-description" />
         </div>
       )}
     </section>

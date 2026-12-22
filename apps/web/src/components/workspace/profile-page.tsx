@@ -187,7 +187,7 @@ export function ProfilePage({ me, rooms, askForRoom, huddleSounds, askForHuddleS
     setPicture((shown) => (shown && avatarVersionOf(shown.avatarUrl) > avatarVersionOf(answered.avatarUrl) ? shown : answered));
     // Nothing takes a password away, so an answer arriving late doesn't hide the field.
     setHasPassword((had) => had || profile.password);
-    setTransferId(transferId);
+    setTransferId(transferId ?? null);
   }
 
   /** Saves `file` as your avatar, once a photo is picked. */

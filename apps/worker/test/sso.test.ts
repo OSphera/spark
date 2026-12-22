@@ -1,9 +1,11 @@
 import {
   type AccountSettings,
   type Bootstrap,
+  CloseCode,
   type Directory,
   type Me,
   type NewWorkspace,
+  type PersonAnswer,
   type ProfileAnswer,
   type RoomId,
   type Sidebar,
@@ -21,19 +23,26 @@ import {
   SSO_CALLBACK_PATH,
   SSO_FORBIDDEN,
   SSO_LOGOUT_PATH,
+  SSO_ONLY_HELD_OFF,
+  SSO_ONLY_INVITATIONS,
+  SSO_ONLY_KEEPS_PROVIDER,
+  SSO_ONLY_PATH,
+  SSO_ONLY_SIGN_IN_FIRST,
   SSO_SETTINGS_PATH,
   SSO_SETUP_NEEDED,
+  SSO_SIGN_IN_NEEDED,
   ssoSignInPath,
   type SsoSaved,
   type SsoSettings,
 } from "@ember/protocol/sso";
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { newSessionToken, tokenDigest } from "../src/auth";
 import { toBase64url } from "../src/encoding";
 import { forgetProviders } from "../src/oidc";
 import { SSO_GIVE_UP_MS, type Workspace } from "../src/workspace";
 import type { WorkspaceStore } from "../src/workspace-store";
-import { api, apiWith, cookieOf, freshDeploy, origin, shown, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
+import { api, apiWith, closeOf, connect, cookieOf, freshDeploy, freshRoom, openWorkspaceSocket, origin, shown, signIn, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
 
 // Single sign-on against a fake OpenID Connect provider, which signs its tokens with keys made for the
 // suite, as Zitadel, Keycloak or any other provider would.
@@ -351,6 +360,49 @@ async function statusOf(viewer: Session, id: UserId): Promise<UserStatus | undef
   const { users } = (await (await api("/api/users", { headers: as(viewer) })).json()) as Directory;
   return users.find((user) => user.id === id)?.status;
 }
+
+/** What making single sign-on the only way in answers `session`. */
+const makeOnly = (session: Session | null) => api(SSO_ONLY_PATH, { method: "POST", headers: as(session) });
+
+/** What `response` refuses with: its status, and what it says. */
+const refusalOf = async (response: Response) => [response.status, ((await response.json()) as { error?: string }).error];
+
+const signInWithPassword = ({ emailAddress, password }: typeof ada) => api("/api/session", { method: "POST", body: JSON.stringify({ emailAddress, password }) });
+
+/** Ember with single sign-on on, where `administrator` set it up with a password, and made `steward`, who signed in with the provider, an administrator too. */
+async function setUpWithSteward(): Promise<{ administrator: Session; steward: Session }> {
+  const administrator = await setUpWithSso();
+  const steward = await ssoSession(katherine);
+  const promoted = await api(`/api/account/users/${steward.user.id}`, { method: "PATCH", headers: as(administrator), body: JSON.stringify({ role: "administrator" }) });
+  expect(promoted.status, await promoted.clone().text()).toBe(200);
+  return { administrator, steward };
+}
+
+/** The same, once the steward has made single sign-on the only way in. */
+async function setUpWithSsoOnly(): Promise<{ administrator: Session; steward: Session }> {
+  const sessions = await setUpWithSteward();
+  const made = await makeOnly(sessions.steward);
+  expect(made.status, await made.clone().text()).toBe(200);
+  return sessions;
+}
+
+/** Has the provider no longer take `person`'s refresh token, which the Workspace then hears as it asks. */
+async function stopVouchingFor(person: Person): Promise<void> {
+  provider.revoked.add(person.sub);
+  await workspaceSql("UPDATE identities SET refresh_due_at = 1 WHERE subject = ?", person.sub);
+  await runInDurableObject(workspaceStub(), (_, state) => state.storage.setAlarm(Date.now()));
+  await runDurableObjectAlarm(workspaceStub());
+}
+
+/** Has the Workspace read its account again, as one that's started afresh does. */
+const readAgain = () => runInDurableObject(workspaceStub(), (workspace: Workspace) => void ((workspace as unknown as { knownAccount: unknown }).knownAccount = null));
+
+/** Runs `run` as a deployment whose Workspace has `changes` to its secrets. */
+const deployedWith = (changes: Parameters<typeof withWorkspaceEnv>[0], run: () => Promise<void>) =>
+  withWorkspaceEnv(changes, async () => {
+    await readAgain();
+    await run();
+  }).finally(readAgain);
 
 /** The provider as Ember shows it once the card has set it up. */
 const SHOWN: SsoSettings = { source: "saved", issuer: ISSUER, clientId: CLIENT_ID, name: "Acme", scopes: [], groupsClaim: "groups", allowedGroups: [] };
@@ -802,7 +854,7 @@ describe("A sign-in link", () => {
   /** A session of `session`'s person's own, from the sign-in link it shows on their profile. */
   async function throughLink(session: Session): Promise<Session> {
     const { transferId } = (await (await api("/api/users/me/profile", { headers: as(session) })).json()) as ProfileAnswer;
-    return { user: session.user, cookie: await opened(transferId) };
+    return { user: session.user, cookie: await opened(transferId!) };
   }
 
   /** Has the provider refuse Katherine's refresh token, as once she's removed there, and the Workspace ask it. */
@@ -1320,5 +1372,378 @@ describe("Checking accounts with their refresh tokens", () => {
     expect(await runDurableObjectAlarm(workspaceStub())).toBe(true);
     expect(await signsIn(session)).toBe(false);
     expect(await statusOf(administrator, me.id)).toBe("suspended");
+  });
+});
+
+describe("Single sign-on only", () => {
+  it("is turned on by an administrator the provider signed in, and says so on every page", async () => {
+    const { steward } = await setUpWithSteward();
+    expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+    const made = await makeOnly(steward);
+    expect(made.status).toBe(200);
+    expect(await made.json()).toMatchObject({ ssoOnly: true });
+    expect((await bootstrap()).account.ssoOnly).toBe(true);
+    expect((await storedSettings()).sso_only).toBe(ISSUER);
+    // Again changes nothing.
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect(await signsIn(steward)).toBe(true);
+  });
+
+  it("isn't turned on by anyone it would shut out, nor by anyone but an administrator, nor before a provider is set up", async () => {
+    const administrator = await setUp();
+    expect(await refusalOf(await makeOnly(administrator))).toEqual([409, SSO_SETUP_NEEDED]);
+    await saveSso(administrator);
+    await turn(administrator, { ssoJoin: true });
+    expect((await makeOnly(null)).status).toBe(401);
+    expect(await refusalOf(await makeOnly(administrator))).toEqual([409, SSO_ONLY_SIGN_IN_FIRST]);
+    expect(await refusalOf(await makeOnly(await ssoSession(katherine)))).toEqual([403, SSO_FORBIDDEN]);
+    // The switches that any administrator's session saves don't reach it.
+    await change(administrator, { ssoOnly: true } as AccountSettings);
+    expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+    expect((await signInWithPassword(ada)).status).toBe(201);
+  });
+
+  it("counts a session someone opened with their own sign-in link as the provider's, and one an administrator's link opened as no one's", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    const open = async (transferId: string | undefined): Promise<Session> => {
+      const opened = await api("/api/session/transfers", { method: "POST", body: JSON.stringify({ transferId }) });
+      expect(opened.status).toBe(201);
+      return { user: steward.user, cookie: cookieOf(opened) };
+    };
+    const own = await open(((await (await api("/api/users/me/profile", { headers: as(steward) })).json()) as ProfileAnswer).transferId);
+    const given = await open(((await (await api(`/api/users/${steward.user.id}`, { headers: as(administrator) })).json()) as PersonAnswer).transferId);
+    expect(await refusalOf(await makeOnly(given))).toEqual([409, SSO_ONLY_SIGN_IN_FIRST]);
+    expect((await makeOnly(own)).status).toBe(200);
+    expect(await Promise.all([own, steward, given].map(signsIn))).toEqual([true, true, false]);
+    // What ends the session that showed the link ends the one it opened.
+    await stopVouchingFor(katherine);
+    expect(await Promise.all([own, steward].map(signsIn))).toEqual([false, false]);
+  });
+
+  it("ends every session the provider didn't start, a password's, a guest's and the join link's, closing their sockets here and in rooms, and leaves its own be", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    // Grace's session is the one joining with the join link started, and the guest's a name alone.
+    const [member, guest] = [await joinAsGrace(), await signIn("Guest")];
+    const others = [administrator, member, guest];
+    const lobby = await freshRoom("lobby");
+    const closing: Array<Promise<{ code: number }>> = [];
+    for (const session of others) closing.push(closeOf((await connect(lobby, session)).ws), (await openWorkspaceSocket(session)).closed);
+    const stewards = await openWorkspaceSocket(steward);
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect((await Promise.all(closing)).map(({ code }) => code)).toEqual(closing.map(() => CloseCode.Reconnect));
+    for (const session of others) expect(await signsIn(session)).toBe(false);
+    expect(await signsIn(steward)).toBe(true);
+    expect(stewards.ws.readyState).toBe(WebSocket.OPEN);
+    expect(await workspaceSql("SELECT DISTINCT identity_issuer FROM sessions")).toEqual([{ identity_issuer: ISSUER }]);
+  });
+
+  it("refuses a password, whoever's and whether or not it's right, and a guest, and the sign-in page offers neither", async () => {
+    await setUpWithSsoOnly();
+    const rejected = [403, SSO_SIGN_IN_NEEDED];
+    expect(await refusalOf(await signInWithPassword(ada))).toEqual(rejected);
+    expect(await refusalOf(await signInWithPassword({ ...ada, password: "wrong" }))).toEqual(rejected);
+    expect(await refusalOf(await signInWithPassword(grace))).toEqual(rejected);
+    expect(await refusalOf(await api("/api/session", { method: "POST", body: JSON.stringify({ name: "Guest" }) }))).toEqual(rejected);
+    expect(await bootstrap()).toMatchObject({ guestSignIn: false, passwordResetCodes: false, signInWithSso: "Acme" });
+  });
+
+  it("refuses the join link, Open and Email domain, though their switches stay on", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    await turn(administrator, { openSignUp: true });
+    await workspaceSql("UPDATE accounts SET settings = json_set(settings, '$.email_domain_sign_up', json('true'), '$.email_domains', json('[\"example.com\"]'))");
+    await readAgain();
+    const code = await joinCode();
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect((await api(`/api/join/${code}`, { method: "POST", body: JSON.stringify(grace) })).status).toBe(403);
+    expect((await api("/api/join", { method: "POST", body: JSON.stringify(grace) })).status).toBe(403);
+    expect((await api("/api/email_links", { method: "POST", body: JSON.stringify({ emailAddress: grace.emailAddress }) })).status).toBe(403);
+    for (const path of [`/join/${code}`, "/join"]) expect(locationOf(await page(path))).toContain("/session/new");
+    expect((await bootstrap()).account).toMatchObject({ joinLink: true, openSignUp: true, emailDomainSignUp: true });
+    expect(await workspaceSql("SELECT id FROM users WHERE email_address = ?", grace.emailAddress)).toEqual([]);
+  });
+
+  it("refuses new invitations, and the links of those sent before", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    const inviting = { method: "POST", body: JSON.stringify({ emailAddresses: [grace.emailAddress] }) };
+    const [{ link, invitation }] = ((await (await api("/api/invitations", { ...inviting, headers: as(administrator) })).json()) as { outcomes: [{ link: string; invitation: { id: string } }] }).outcomes;
+    const token = new URL(link).hash.slice("#token=".length);
+    const lookUp = () => api("/api/email_links/lookup", { method: "POST", body: JSON.stringify({ token }) });
+    expect((await lookUp()).status).toBe(200);
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect((await lookUp()).status).toBe(404);
+    expect((await api("/api/join/invitation", { method: "POST", body: JSON.stringify({ name: grace.name, password: grace.password, token }) })).status).toBe(404);
+    expect(await refusalOf(await api("/api/invitations", { ...inviting, headers: as(steward) }))).toEqual([409, SSO_ONLY_INVITATIONS]);
+    expect(await refusalOf(await api(`/api/invitations/${invitation.id}/resend`, { method: "POST", headers: as(steward) }))).toEqual([409, SSO_ONLY_INVITATIONS]);
+    expect((await api(`/api/invitations/${invitation.id}`, { method: "DELETE", headers: as(steward) })).status).toBe(204);
+  });
+
+  it("shows no sign-in link, and refuses one shown before by the session that stays", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    const transferIds = async () =>
+      [
+        ((await (await api("/api/users/me/profile", { headers: as(steward) })).json()) as ProfileAnswer).transferId,
+        ((await (await api(`/api/users/${administrator.user.id}`, { headers: as(steward) })).json()) as PersonAnswer).transferId,
+      ];
+    const before = await transferIds();
+    expect(before).toEqual([expect.any(String), expect.any(String)]);
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect(await transferIds()).toEqual([undefined, undefined]);
+    const sessions = await count("sessions");
+    for (const transferId of before) expect((await api("/api/session/transfers", { method: "POST", body: JSON.stringify({ transferId }) })).status).toBe(400);
+    expect(await count("sessions")).toBe(sessions);
+  });
+
+  it("refuses to reset a password, with a code or for one", async () => {
+    await setUpWithSsoOnly();
+    const reset = (method: string, body: unknown) => api("/api/password_resets", { method, body: JSON.stringify(body) });
+    expect(await refusalOf(await reset("POST", { emailAddress: ada.emailAddress }))).toEqual([403, SSO_SIGN_IN_NEEDED]);
+    expect(await refusalOf(await reset("PUT", { emailAddress: ada.emailAddress, code: "12345678", password: "a new password" }))).toEqual([403, SSO_SIGN_IN_NEEDED]);
+    expect(await count("password_resets")).toBe(0);
+  });
+
+  it("leaves a password, and its person's sessions, be when it's turned on between checking a reset's code and saving the new one", async () => {
+    const { steward } = await setUpWithSteward();
+    // A steward with a password too, as a server that linked accounts may have.
+    const [reset, at, later] = ["the-code's-digest", new Date().toISOString(), new Date(Date.now() + 60_000).toISOString()];
+    await workspaceSql("UPDATE users SET password_digest = 'the old one' WHERE id = ?", steward.user.id);
+    await workspaceSql(
+      "INSERT INTO password_resets (user_id, code_digest, email_address, password_digest, created_at, expires_at) VALUES (?, ?, ?, 'the old one', ?, ?)",
+      ...[steward.user.id, reset, katherine.email!, at, later],
+    );
+    expect(await workspaceStub().beginPasswordReset(IP, katherine.email!, reset)).toBe("right");
+    expect((await makeOnly(steward)).status).toBe(200);
+    const answer = await workspaceStub().resetPasswordWithCode(katherine.email!, reset, "the new one", "a-session's-digest", { ip: IP, userAgent: null });
+    const [{ password_digest: password }] = (await workspaceSql("SELECT password_digest FROM users WHERE id = ?", steward.user.id)) as [{ password_digest: string }];
+    expect({ answer, password, stillSignedIn: await signsIn(steward) }).toEqual({ answer: "sso only", password: "the old one", stillSignedIn: true });
+  });
+
+  it("has the AI apps connected as someone wait while they have no way in, which no address reaches today in any case", async () => {
+    const { steward } = await setUpWithSteward();
+    const member = await joinAsGrace();
+    await workspaceSql("UPDATE accounts SET settings = json_set(settings, '$.outside_ai', json('true'))");
+    await readAgain();
+    const later = new Date(Date.now() + 86_400_000).toISOString();
+    const token = newSessionToken();
+    const connected = async ({ user }: Session, access: string) => {
+      await workspaceSql(
+        `INSERT INTO outside_connections (id, user_id, client_id, client_name, redirect_uri, scope, code_digest, code_challenge, code_expires_at, access_digest, access_expires_at, refresh_digest, refresh_expires_at, created_at)
+         VALUES (?1, ?1, 'app', 'App', 'https://app.example.com/', 'read', ?2, 'challenge', ?3, ?2, ?3, ?4, ?3, ?3)`,
+        ...[user.id, access, later, `${access}'s refresh`],
+      );
+      return access;
+    };
+    const [graces, stewards] = [await connected(member, await tokenDigest(token, "test-secret")), await connected(steward, "steward's")];
+    const letIn = async (access: string) => {
+      const found = await workspaceStub().outsideAccess(access);
+      return found !== null && found !== "off";
+    };
+    const statuses = async () => {
+      const headers = { Authorization: `Bearer ${token}` };
+      const asked = [api("/mcp", { method: "POST", headers, body: "{}" }), api("/mcp", { headers }), ...["/oauth/token", "/oauth/register", "/oauth/revoke"].map((path) => api(path, { method: "POST", headers, body: "{}" })), api("/oauth/authorize", { headers })];
+      return new Set((await Promise.all(asked)).map(({ status }) => status));
+    };
+    expect([await letIn(graces), await letIn(stewards)]).toEqual([true, true]);
+    expect(await statuses()).toEqual(new Set([404]));
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect([await letIn(graces), await letIn(stewards)]).toEqual([false, true]);
+    expect(await workspaceStub().refreshOutside(`${graces}'s refresh`, "app", { accessDigest: "next", refreshDigest: "next's refresh" })).toBeNull();
+    expect(await statuses()).toEqual(new Set([404]));
+  });
+
+  it("counts no session the provider didn't start, such as one a password was starting as it was turned on", async () => {
+    const { administrator } = await setUpWithSsoOnly();
+    const opened = { user: administrator.user, cookie: `${administrator.cookie.split("=")[0]}=${newSessionToken()}` };
+    const [digest, at] = [await tokenDigest(opened.cookie.split("=")[1]!, "test-secret"), new Date().toISOString()];
+    await workspaceSql("INSERT INTO sessions (id, user_id, token_digest, last_active_at, created_at, updated_at) VALUES ('late', ?, ?, ?, ?, ?)", opened.user.id, digest, at, at, at);
+    expect(await signsIn(opened)).toBe(false);
+  });
+
+  it("goes on letting the provider's people join, sign in and be signed out by it", async () => {
+    await setUpWithSsoOnly();
+    const member = await ssoSession(dorothy);
+    expect(await signsIn(member)).toBe(true);
+    expect((await signInWithSso(dorothy)).status).toBe(302);
+    await stopVouchingFor(dorothy);
+    expect(await signsIn(member)).toBe(false);
+    // Someone whose address a password account has isn't sent to sign in with a password.
+    expect(locationOf(await signInWithSso({ ...gracesAccount, email: ada.emailAddress }))).toBe(backToSignIn("taken_only"));
+  });
+
+  it("keeps the provider and its issuer, but lets the rest of the card change", async () => {
+    const { steward } = await setUpWithSsoOnly();
+    expect(await refusalOf(await api(SSO_SETTINGS_PATH, { method: "DELETE", headers: as(steward) }))).toEqual([409, SSO_ONLY_KEEPS_PROVIDER]);
+    const moved = "https://other.example.com";
+    provider.discovery = { issuer: moved };
+    vi.mocked(globalThis.fetch).mockImplementationOnce(async () =>
+      Response.json({ issuer: moved, authorization_endpoint: AUTHORIZE, token_endpoint: TOKEN, jwks_uri: KEYS, response_types_supported: ["code"], code_challenge_methods_supported: ["S256"] }),
+    );
+    expect(await refusalOf(await saveSso(steward, { issuer: moved }))).toEqual([409, SSO_ONLY_KEEPS_PROVIDER]);
+    provider.discovery = {};
+    expect((await saveSso(steward, { name: "Commons", clientSecret: "a-new-secret" })).status).toBe(200);
+    expect(await bootstrap()).toMatchObject({ signInWithSso: "Commons", account: { ssoOnly: true } });
+    expect(await signsIn(steward)).toBe(true);
+  });
+
+  it("is turned off by the deployment's SSO_ONLY, for good, so that taking the secret away shuts no one out", async () => {
+    const { steward } = await setUpWithSsoOnly();
+    let opened: Session | undefined;
+    await deployedWith({ SSO_ONLY: " Off " }, async () => {
+      expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+      const signedIn = await signInWithPassword(ada);
+      expect(signedIn.status).toBe(201);
+      opened = { user: steward.user, cookie: cookieOf(signedIn) };
+      expect(await refusalOf(await makeOnly(steward))).toEqual([409, SSO_ONLY_HELD_OFF]);
+    });
+    expect((await storedSettings()).sso_only).toBeNull();
+    expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+    expect(await signsIn(opened!)).toBe(true);
+    expect((await makeOnly(steward)).status).toBe(200);
+    expect(await signsIn(opened!)).toBe(false);
+  });
+
+  it("goes by no other value of SSO_ONLY", async () => {
+    const { steward } = await setUpWithSteward();
+    await deployedWith({ SSO_ONLY: "on" }, async () => expect((await bootstrap()).account.ssoOnly).toBeUndefined());
+    expect((await makeOnly(steward)).status).toBe(200);
+    for (const value of ["on", "true", "", "0"]) await deployedWith({ SSO_ONLY: value }, async () => expect((await bootstrap()).account.ssoOnly, value).toBe(true));
+  });
+
+  it("is off while there's no provider, or the deployment's is another, and on again with its own, when only its sessions count", async () => {
+    await setUpWithSsoOnly();
+    const sessions: Session[] = [];
+    const passwordsWork = async () => {
+      expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+      const signedIn = await signInWithPassword(ada);
+      expect(signedIn.status).toBe(201);
+      sessions.push({ user: { id: "", name: "" }, cookie: cookieOf(signedIn) });
+      expect(await signsIn(sessions.at(-1)!)).toBe(true);
+    };
+    vi.spyOn(console, "error").mockReturnValue();
+    await deployedWith({ SESSION_SECRET: "another-secret" }, async () => expect((await bootstrap()).account.ssoOnly).toBeUndefined());
+    await deployedWith({ SSO_ISSUER: "https://other.example.com", SSO_CLIENT_ID: "other", SSO_CLIENT_SECRET: "secret" }, passwordsWork);
+    expect((await bootstrap()).account.ssoOnly).toBe(true);
+    for (const session of sessions) expect(await signsIn(session)).toBe(false);
+  });
+
+  it("goes by nothing of Ember's own SSO only, which a server may still keep", async () => {
+    await setUpWithSso();
+    await workspaceSql("UPDATE accounts SET settings = json_set(settings, '$.sso_sign_in', json('true'))");
+    await readAgain();
+    expect((await bootstrap()).account.ssoOnly).toBeUndefined();
+    expect((await signInWithPassword(ada)).status).toBe(201);
+  });
+
+  it("has a person's agent wait while they have no way in, and work again with them, but leaves bots their keys", async () => {
+    const { administrator, steward } = await setUpWithSteward();
+    const [graceIn, dorothyIn] = [await joinAsGrace(), await ssoSession(dorothy)];
+    const [{ id: general }] = (await workspaceSql("SELECT id FROM rooms WHERE name = 'general'")) as [{ id: string }];
+    const { bot } = (await (await api("/api/account/bots", { method: "POST", headers: as(administrator), body: JSON.stringify({ name: "Build Bot" }) })).json()) as BotAnswer;
+    expect((await api("/api/account/personal_agents", { method: "PATCH", headers: as(administrator), body: JSON.stringify({ limit: 1 }) })).status).toBe(200);
+    /** The key of an agent `owner` makes, whom they put in general. */
+    const agentOf = async (owner: Session, currentPassword?: string) => {
+      const made = await api("/api/users/me/agents", { method: "POST", headers: as(owner), body: JSON.stringify({ name: `Agent of ${owner.user.name}`, currentPassword }) });
+      expect(made.status, await made.clone().text()).toBe(201);
+      const { agent, key } = (await made.json()) as Required<PersonalAgentAnswer>;
+      expect((await api(`/api/personal_agents/${agent.id}/rooms/${general}`, { method: "PUT", headers: as(owner) })).ok).toBe(true);
+      return key;
+    };
+    const works = async (key: string) => {
+      const headers = { Authorization: `Bearer ${key}` };
+      const [read, posted] = [await api(`/bot/rooms/${general}/messages`, { headers }), await api(`/bot/rooms/${general}/messages`, { method: "POST", body: "Still here", headers })];
+      expect(read.ok).toBe(posted.ok);
+      return posted.ok;
+    };
+    const [graces, dorothys] = [await agentOf(graceIn, grace.password), await agentOf(dorothyIn)];
+    for (const key of [bot.key, graces, dorothys]) expect(await works(key)).toBe(true);
+
+    expect((await makeOnly(steward)).status).toBe(200);
+    // Grace has no account at the provider, so no way in. The bot is no one's, though the account that made it is shut out.
+    expect(await works(graces)).toBe(false);
+    expect(await works(dorothys)).toBe(true);
+    expect(await works(bot.key)).toBe(true);
+    // Signing out isn't being refused: Dorothy can sign in again whenever she likes.
+    expect((await api("/api/session", { method: "DELETE", headers: as(dorothyIn) })).ok).toBe(true);
+    expect(await works(dorothys)).toBe(true);
+    // Once the provider refuses her, her agent waits, until she signs in with it again.
+    await ssoSession(dorothy);
+    await stopVouchingFor(dorothy);
+    expect(await works(dorothys)).toBe(false);
+    provider.revoked.delete(dorothy.sub);
+    await ssoSession(dorothy);
+    expect(await works(dorothys)).toBe(true);
+    expect(await works(graces)).toBe(false);
+
+    // Only the provider that's the way in counts, not one before it that refused her, as a server that linked accounts may keep.
+    await workspaceSql(
+      "INSERT INTO identities (issuer, subject, user_id, checked_at, created_at, updated_at, refresh_failing_since) VALUES ('https://old.example.com', 'old', ?, 1, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z', 1)",
+      dorothyIn.user.id,
+    );
+    expect(await works(dorothys)).toBe(true);
+
+    // Grace's password is a way in again once it's off, and her agent's key was only waiting.
+    await deployedWith({ SSO_ONLY: "off" }, async () => expect(await works(graces)).toBe(true));
+    expect(await works(graces)).toBe(true);
+  });
+
+  it("keeps its only administrator in, whatever groups the provider has them in by then", async () => {
+    const { steward } = await setUpWithSsoOnly();
+    expect((await saveSso(steward, { allowedGroups: "staff" })).status).toBe(200);
+    const outside = { ...katherine, groups: ["visitors"] };
+    const again = await ssoSession(outside);
+    expect(again.user.id).toBe(steward.user.id);
+    expect(await signsIn(steward)).toBe(true);
+    expect((await api(SSO_SETTINGS_PATH, { method: "PUT", headers: as(again), body: JSON.stringify({ ...SETUP, allowedGroups: "visitors" }) })).status).toBe(200);
+  });
+
+  it("is turned off by SSO_ONLY when the provider lets no administrator in anymore, so that the account that set Spark up administers it again", async () => {
+    const { administrator, steward } = await setUpWithSsoOnly();
+    const member = await ssoSession(dorothy);
+    // The steward's account at the provider is gone: their session ends, and it signs them in no more.
+    await stopVouchingFor(katherine);
+    expect(await signsIn(steward)).toBe(false);
+    // Nobody left administers Spark, nor can from here.
+    expect((await signInWithPassword(ada)).status).toBe(403);
+    expect((await makeOnly(member)).status).toBe(403);
+    expect((await saveSso(member)).status).toBe(403);
+
+    let opened: Session | undefined;
+    await deployedWith({ SSO_ONLY: "off" }, async () => {
+      const signedIn = await signInWithPassword(ada);
+      expect(signedIn.status).toBe(201);
+      opened = { user: administrator.user, cookie: cookieOf(signedIn) };
+    });
+    // With the secret gone again, that account still gets in, and makes someone the provider does sign in the next steward.
+    expect(await signsIn(opened!)).toBe(true);
+    const promoted = await api(`/api/account/users/${member.user.id}`, { method: "PATCH", headers: as(opened), body: JSON.stringify({ role: "administrator" }) });
+    expect(promoted.status).toBe(200);
+    expect((await makeOnly(member)).status).toBe(200);
+    expect(await signsIn(opened!)).toBe(false);
+  });
+
+  it("makes a provider like Commonsfield's core the only way in to a new Spark", async () => {
+    // Core's shape, as above: no email address, groups by id, the app's secret only in the body.
+    const [commons, other] = ["0mxg8a2k4b6c8d0e", "0mxg8a2k4b6c8d0f"];
+    provider.discovery = { token_endpoint_auth_methods_supported: ["client_secret_post"] };
+    const steward: Person = { sub: "p7Qw2mZr9xLk4Tn8Vb3Hc6Jd1Fs5Ga0Ye2Ui4Oo7Pa", name: "Mary Jackson", groups: [commons] };
+    const member: Person = { sub: "r9Sy4oBt1zNm6Vp0Xd5Je8Lf3Hu7Ic2Ag4Wk6Qq9Rc", name: "Christine Darden", groups: [commons] };
+    // Spark is set up, then the provider, and the steward signs in through core once.
+    const administrator = await setUpWithSso({ allowedGroups: commons });
+    const { user } = await ssoSession(steward);
+    expect((await api(`/api/account/users/${user.id}`, { method: "PATCH", headers: as(administrator), body: JSON.stringify({ role: "administrator" }) })).status).toBe(200);
+    const session = await ssoSession(steward);
+    expect((await makeOnly(session)).status).toBe(200);
+    // The account that set it up signs in no more, nor does anyone with a way in that isn't core's.
+    expect(await signsIn(administrator)).toBe(false);
+    expect((await signInWithPassword(ada)).status).toBe(403);
+    expect((await api(`/api/join/${await joinCode()}`, { method: "POST", body: JSON.stringify(grace) })).status).toBe(403);
+    // Core's people come in, and core alone says who they are.
+    const opened = await ssoSession(member);
+    expect(await signsIn(opened)).toBe(true);
+    expect(locationOf(await signInWithSso({ sub: "q8Rx3nAs0yMl5Uo9Wc4Id7Ke2Gt6Hb1Zf3Vj5Pp8Qb", name: "Someone Else", groups: [other] }))).toBe(backToSignIn("membership"));
+    // Once core no longer vouches for someone, nothing here lets them back in.
+    await stopVouchingFor(member);
+    expect(await signsIn(opened)).toBe(false);
+    expect(await signsIn(session)).toBe(true);
+    expect(await workspaceSql("SELECT DISTINCT identity_issuer FROM sessions")).toEqual([{ identity_issuer: ISSUER }]);
   });
 });
