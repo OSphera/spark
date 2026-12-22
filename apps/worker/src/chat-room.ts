@@ -182,7 +182,7 @@ const HAS_CARDS = "Messages with cards can't be edited.";
 /** Why it changes nothing of a huddle's message that a person edits: the room writes it, and it shows its huddle rather than its text. */
 const OF_A_HUDDLE = "A huddle's message can't be edited.";
 /** What the room tells a tab running an app older than its protocol, whose messages and edits it refuses. */
-const OUTDATED = "Ember has been updated. Reload the page to keep chatting.";
+const OUTDATED = "Spark has been updated. Reload the page to keep chatting.";
 /**
  * What the room tells a socket from a banned IP address that tries to change something, as the app says
  * of the 429 the Worker answers such a request with.

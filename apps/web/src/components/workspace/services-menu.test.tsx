@@ -42,7 +42,7 @@ afterEach(() => vi.useRealTimers());
 describe("Services on the rail", () => {
   it("isn't there without services, leaving the rail as it was", () => {
     render(railWith());
-    expect(railItems()).toEqual(["Ember home", "Home", "DMs", "Activity", "Search", "Workspace", "Pause notifications", "Appearance: System", "Your profile"]);
+    expect(railItems()).toEqual(["Spark home", "Home", "DMs", "Activity", "Search", "Workspace", "Pause notifications", "Appearance: System", "Your profile"]);
   });
 
   it("isn't there with only an invitation", () => {

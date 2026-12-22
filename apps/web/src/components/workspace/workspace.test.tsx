@@ -253,7 +253,7 @@ describe("Open a room", () => {
     serve({ "GET /api/sidebar": () => answers.shift()!() });
     showWorkspace("/rooms/design");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't reach Ember. Check your connection and try again.");
+    expect(alert).toHaveTextContent("Couldn't reach Spark. Check your connection and try again.");
     // In the page, where it stays while the page does, rather than in an alert that fades.
     expect(screen.getByRole("main")).toContainElement(alert);
     // For trying again, and with the header's way to the other rooms.
@@ -314,7 +314,7 @@ describe("Go back to the last room", () => {
     expect(screen.getByRole("main")).toHaveTextContent("Ada");
     expect(screen.getByRole("main").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(location.pathname).toBe("/");
-    expect(railCurrent()).toEqual(["Ember home", "Home"]);
+    expect(railCurrent()).toEqual(["Spark home", "Home"]);
   });
 
   it("goes back from workspace settings to the room visited last, by way of a room's settings", async () => {
@@ -865,7 +865,7 @@ describe("Saved notices", () => {
   it("says when Ember can't be reached", async () => {
     serve({ "GET /api/rooms/new": () => Promise.reject(new TypeError("Failed to fetch")) });
     showWorkspace("/rooms/closeds/new");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Ember. Check your connection and try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Spark. Check your connection and try again.");
   });
 
   it("shows the same alert again when it comes again", async () => {
@@ -887,7 +887,7 @@ describe("Rail", () => {
   it("titles the logo with the workspace's name", async () => {
     showWorkspace("/rooms/general");
     await roomHeading();
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
   });
 
   it("marks Home on a room's page, and Workspace on community settings' pages, a room's settings among them", async () => {
@@ -1300,7 +1300,7 @@ describe("Someone's profile page", () => {
     });
     const { user } = showWorkspace("/users/u2");
     await user.click(await screen.findByRole("button", { name: "Ping Grace" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Ember. Check your connection and try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Spark. Check your connection and try again.");
     expect(location.pathname).toBe("/users/u2");
     expect(screen.getByRole("button", { name: "Ping Grace" })).not.toHaveAttribute("aria-disabled");
   });
@@ -2223,7 +2223,7 @@ describe("App icon badge", () => {
     const badges = badgeTheApp();
     serve({ "GET /api/sidebar": () => Promise.reject(new TypeError("Failed to fetch")) });
     showWorkspace("/rooms/general");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Ember");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Spark");
     expect(badges).toEqual([]);
   });
 });
@@ -2298,7 +2298,7 @@ describe("Conversations drawer on phones", () => {
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     expect(within(drawer).getByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
     expect(within(drawer).queryByRole("complementary")).not.toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: "Ember home" })).toHaveFocus();
+    expect(within(drawer).getByRole("link", { name: "Spark home" })).toHaveFocus();
     expect(drawer).not.toContainElement(screen.getByRole("button", { name: "Close navigation", expanded: true, hidden: true }));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

@@ -26,14 +26,10 @@ function platformOf(label: keyof typeof facts.platforms): Platform {
  * this page's address, or null where Campfire leaves it out.
  */
 /**
- * Campfire's words as Spark's page says them: how to install the app says Spark (#18), and the rest,
- * which names the installed app in the system's settings, still says Ember.
+ * Campfire's words as Spark's page says them: every user-facing reference says Spark.
  */
 function spark(html: string): string {
-  return html
-    .replaceAll("Campfire as a web app", "Spark as a web app")
-    .replaceAll("install Campfire chat", "install Spark chat")
-    .replaceAll("Campfire", "Ember");
+  return html.replaceAll("Campfire", "Spark");
 }
 
 function golden(partial: string, label: string): string[] | null {

@@ -155,7 +155,7 @@ describe("Sign in with email and password", () => {
     render(<SignInPage workspace={workspace} onSignedIn={vi.fn()} />, { wrapper: FlashProvider });
     await signIn("correct horse");
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Ember couldn't sign you in just now. Please try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Spark couldn't sign you in just now. Please try again.");
     expect(card()).not.toContainElement(screen.getByRole("alert"));
     expect(screen.getByLabelText("Password")).toHaveValue("correct horse");
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();

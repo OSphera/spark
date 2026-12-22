@@ -89,7 +89,7 @@ function openedAtQuality(stream: MediaStream, quality: HuddleVideoQuality): Medi
 export const qualityOpenedAt = (track: MediaStreamTrack): HuddleVideoQuality | undefined => openedAt.get(track);
 
 /** What someone is told once there's no camera Ember may use. */
-export const NO_CAMERA = "Ember has no camera to use. To show yours, let this site use your camera in your browser's settings, then turn it on again.";
+export const NO_CAMERA = "Spark has no camera to use. To show yours, let this site use your camera in your browser's settings, then turn it on again.";
 
 /**
  * Opens a camera for a picture as large as `quality` sends, which makes the browser ask the person the
@@ -114,13 +114,13 @@ export async function openCameraSized(deviceId: string | null, size: MediaTrackC
 }
 
 /** What someone in a huddle is told once the browser won't open the microphone, or the camera, they chose in place of theirs, or play through the speaker they chose. */
-export const NO_OTHER_MICROPHONE = "Ember couldn't use that microphone. Nothing has changed.";
-export const NO_OTHER_CAMERA = "Ember couldn't use that camera. Nothing has changed.";
-export const NO_OTHER_SPEAKER = "Ember couldn't use that speaker. Nothing has changed.";
+export const NO_OTHER_MICROPHONE = "Spark couldn't use that microphone. Nothing has changed.";
+export const NO_OTHER_CAMERA = "Spark couldn't use that camera. Nothing has changed.";
+export const NO_OTHER_SPEAKER = "Spark couldn't use that speaker. Nothing has changed.";
 /** And once it won't open their own camera again either, which the huddle let go of for the other. */
-export const CAMERA_WENT_OFF = "Ember couldn't use that camera, and your camera is off now. Turn it on again to show yours.";
+export const CAMERA_WENT_OFF = "Spark couldn't use that camera, and your camera is off now. Turn it on again to show yours.";
 /** And what someone who only listens in one is told once the browser has no microphone for them still. */
-export const STILL_NO_MICROPHONE = "Ember has no microphone to use. To speak, let this site use your microphone in your browser's settings, then choose it again.";
+export const STILL_NO_MICROPHONE = "Spark has no microphone to use. To speak, let this site use your microphone in your browser's settings, then choose it again.";
 
 /** The device a camera's stream is from, by its id, or empty where the browser doesn't say. */
 export const cameraOf = (stream: MediaStream | null) => stream?.getVideoTracks()[0]?.getSettings().deviceId ?? "";
@@ -187,7 +187,7 @@ function screenAt(quality: HuddleVideoQuality): DisplayMediaStreamOptions {
 }
 
 /** What someone is told once their browser couldn't share what they chose. */
-export const NO_SCREEN = "Ember couldn't share your screen. To share it, let your browser record the screen in your computer's privacy settings, then share it again.";
+export const NO_SCREEN = "Spark couldn't share your screen. To share it, let your browser record the screen in your computer's privacy settings, then share it again.";
 
 /** Whether this browser can share a screen, which a phone's can't. */
 export const sharesScreens = () => typeof (navigator.mediaDevices as MediaDevices | undefined)?.getDisplayMedia === "function";

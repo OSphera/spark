@@ -57,7 +57,7 @@ describe("Set up single sign-on", () => {
     expect(create).toHaveTextContent("create a web app that uses the authorization code flow with PKCE.");
     // Without refresh tokens, Ember can't check that people may still sign in.
     expect(create).toHaveTextContent(
-      "Let it give refresh tokens, often called the refresh token grant or offline_access, so that Ember checks every hour that each person may still sign in. Without them, it checks only as people sign in.",
+      "Let it give refresh tokens, often called the refresh token grant or offline_access, so that Spark checks every hour that each person may still sign in. Without them, it checks only as people sign in.",
     );
     expect(redirect).toHaveTextContent(`Set its redirect URI to ${location.origin}/auth/sso/callback.`);
     expect(logout).toHaveTextContent(`set its back-channel logout URI to ${location.origin}/auth/sso/backchannel_logout.`);
@@ -102,7 +102,7 @@ describe("Set up single sign-on", () => {
     await user.click(button("Save"));
     // Saving checks the provider's discovery document, but not the Client ID and secret, which only a sign-in does.
     expect(await dialog("Single sign-on is ready")).toHaveAccessibleDescription(
-      "Ember found your provider, but it first uses the Client ID and secret as someone signs in. Once Single sign-on is on, sign in with your provider in a private window to check them.",
+      "Spark connected to your sign-in provider and saved these details. Turn Single sign-on on, then sign in once from a private window (or from your community’s Chat page) to confirm everything works.",
     );
     expect(sent()).toEqual([
       {

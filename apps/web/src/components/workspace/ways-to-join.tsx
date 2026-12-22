@@ -27,7 +27,7 @@ import { SetUpTurnstile } from "./turnstile-settings";
 // their settings for when it's off. Members see the links that let people in.
 
 /** What turning on Open asks first, since it lets anyone in. */
-export const CONFIRM_OPEN = "Are you sure you want to let anyone create an account? Ember doesn't check that the email addresses people sign up with are theirs.";
+export const CONFIRM_OPEN = "Are you sure you want to let anyone create an account? Spark doesn't check that the email addresses people sign up with are theirs.";
 
 /** Why a way is greyed out while Open is on. */
 const OPEN_OVERRIDES = "Set aside while Open lets anyone join.";
@@ -95,7 +95,7 @@ export function WaysToJoin({ settings, saveSwitch, saveEmailDomains, onSetUpEmai
       <Way
         id="open-sign-up"
         title="Open"
-        description="Anyone can create an account at Ember's sign-up page."
+        description="Anyone can create an account at Spark's sign-up page."
         checked={open}
         onCheckedChange={switchTo("openSignUp")}
         setAside={null}

@@ -209,18 +209,18 @@ function SystemSettings({ platform, open }: SectionProps) {
           </li>
         </Steps>
       ) : edge && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : (firefox || chrome) && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : safari && desktop ? (
-        <SystemSteps platform={platform} app="Ember" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
+        <SystemSteps platform={platform} app="Spark" windowsSwitch="the toggle button" macSwitch="the allow notifications switch" />
       ) : (safari || chrome) && ios ? (
         <Steps>
           <li>
             Open the <Pictured icon={Settings} size={20} /> Settings app.
           </li>
           <li>
-            Scroll to and tap <em>Ember</em>.
+            Scroll to and tap <em>Spark</em>.
           </li>
           <li>
             Tap <em>Notifications</em>.
@@ -241,7 +241,7 @@ function SystemSettings({ platform, open }: SectionProps) {
             Tap <em>App notifications</em>.
           </li>
           <li>
-            Scroll to <em>Ember</em>.
+            Scroll to <em>Spark</em>.
           </li>
           <li>
             Tap <Pictured icon={SwitchOff} alt="the switch" size={22} /> to <em>Allow Notifications</em>.
