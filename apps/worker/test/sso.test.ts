@@ -1746,4 +1746,32 @@ describe("Single sign-on only", () => {
     expect(await signsIn(session)).toBe(true);
     expect(await workspaceSql("SELECT DISTINCT identity_issuer FROM sessions")).toEqual([{ identity_issuer: ISSUER }]);
   });
+
+  it("returns paired-site members straight to the framing site's /chat on first join and repeat sign-in, skipping Spark's /welcome prompt", async () => {
+    const administrator = await setUpWithSso();
+    const site = "https://community.example.com";
+    expect((await api("/api/account/framing", { method: "PUT", headers: as(administrator), body: JSON.stringify({ site }) })).status).toBe(200);
+
+    // First join via ?from_site=1: goes straight back to ${site}/chat (no /welcome), with a working session.
+    provider.signingIn = dorothy;
+    const started = await page("/auth/sso?from_site=1");
+    expect(started.status).toBe(302);
+    const loc = started.headers.get("Location")!;
+    const state = new URL(loc).searchParams.get("state")!;
+    const first = await callback({ code: provider.authorize(loc), state, iss: ISSUER }, cookieOf(started));
+    expect(locationOf(first)).toBe(`${site}/chat`);
+    expect((await signedInAs(first)).name).toBe(dorothy.name);
+
+    // Repeat sign-in via ?from_site=1: also returns straight to ${site}/chat.
+    const started2 = await page("/auth/sso?from_site=1");
+    const loc2 = started2.headers.get("Location")!;
+    const state2 = new URL(loc2).searchParams.get("state")!;
+    const second = await callback({ code: provider.authorize(loc2), state: state2, iss: ISSUER }, cookieOf(started2));
+    expect(locationOf(second)).toBe(`${site}/chat`);
+
+    // Direct standalone visit on a paired community Spark also skips /welcome (community identity already carries their name).
+    const direct = await signInWithSso({ sub: "pair-direct-sub", name: "Mary Jackson", email: "mary@example.com", email_verified: true });
+    expect(locationOf(direct)).toBe(`${origin}/`);
+    expect((await signedInAs(direct)).name).toBe("Mary Jackson");
+  });
 });
