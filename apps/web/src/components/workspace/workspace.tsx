@@ -178,7 +178,7 @@ function RarePage({ show, loading, onFailed }: RarePageProps) {
 const ROOM_NOT_FOUND: Redirect = { path: "/", alert: "Room not found or inaccessible" };
 
 /** What an alert says about a request that failed: the server's reason, or that Ember couldn't be reached. */
-const reasonFor = (error: unknown) => (error instanceof ApiError ? error.message : "Couldn't reach Ember. Check your connection and try again.");
+const reasonFor = (error: unknown) => (error instanceof ApiError ? error.message : "Couldn't reach Spark. Check your connection and try again.");
 
 /**
  * The room an address names that has to be one of someone's rooms, which a direct message's address
@@ -994,7 +994,7 @@ export function Workspace({ me, workspaceName, version, onAccountChanged, onSign
               className="flex w-auto max-w-[calc(100dvw-16px)] flex-row gap-0 border-0 bg-surface p-0 shadow-none sm:max-w-[calc(100dvw-16px)] md:hidden"
             >
               <SheetTitle className="sr-only">{settings ? "Navigation" : "Conversations"}</SheetTitle>
-              <SheetDescription className="sr-only">{settings ? "Ember’s pages" : "Rooms and direct messages"}</SheetDescription>
+              <SheetDescription className="sr-only">{settings ? "Spark’s pages" : "Rooms and direct messages"}</SheetDescription>
               <div ref={drawerRail} className="pt-[env(safe-area-inset-top)]">
                 {rail}
               </div>

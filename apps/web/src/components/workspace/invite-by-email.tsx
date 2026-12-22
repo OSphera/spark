@@ -105,14 +105,14 @@ export function InviteByEmail({ invitations, emails, onSetUpEmail, onInvitations
         </h2>
         <p className={NOTE}>
           {emails ? (
-            `Ember emails each person a link to join with their address, whichever ways to join are on. A link works once, for ${INVITATION_DAYS} days.`
+            `Spark emails each person a link to join with their address, whichever ways to join are on. A link works once, for ${INVITATION_DAYS} days.`
           ) : (
             <>
-              Ember can't send email yet, so you'll get each person's link to send them yourself. A link works once, for {INVITATION_DAYS} days.{" "}
+              Spark can't send email yet, so you'll get each person's link to send them yourself. A link works once, for {INVITATION_DAYS} days.{" "}
               <button type="button" onClick={onSetUpEmail} className="cursor-pointer underline">
                 Set up email
               </button>{" "}
-              to have Ember send them.
+              to have Spark send them.
             </>
           )}
         </p>

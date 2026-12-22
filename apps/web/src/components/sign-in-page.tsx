@@ -39,7 +39,7 @@ import { forgetSsoProblem, ssoProblemOnArrival } from "@/lib/sso";
 const REFUSALS = new Set([401, 429]);
 
 /** What a sign-in that failed on Ember's side says, the password typed being as likely right as not. */
-const SIGN_IN_FAILED = "Ember couldn't sign you in just now. Please try again.";
+const SIGN_IN_FAILED = "Spark couldn't sign you in just now. Please try again.";
 
 /**
  * Signs in with an email address and password, or with single sign-on while it's offered, or with just a

@@ -33,12 +33,12 @@ const CLIP_CAMERA: MediaTrackConstraints = { width: { ideal: 1280 }, height: { i
 const openClipCamera = (deviceId: string | null) => openCameraSized(deviceId, CLIP_CAMERA);
 
 /** What a recorder says while the browser asks whether Ember may use the camera, or the microphone, and once there's none it may use. */
-export const ASKING_FOR_CAMERA = "Waiting for your browser to let Ember use your camera…";
-export const NO_CLIP_CAMERA = "Ember has no camera to use. To record a video clip, let this site use your camera in your browser's settings.";
-export const ASKING_FOR_MICROPHONE = "Waiting for your browser to let Ember use your microphone…";
-export const NO_CLIP_MICROPHONE = "Ember has no microphone to use. To record an audio clip, let this site use your microphone in your browser's settings.";
+export const ASKING_FOR_CAMERA = "Waiting for your browser to let Spark use your camera…";
+export const NO_CLIP_CAMERA = "Spark has no camera to use. To record a video clip, let this site use your camera in your browser's settings.";
+export const ASKING_FOR_MICROPHONE = "Waiting for your browser to let Spark use your microphone…";
+export const NO_CLIP_MICROPHONE = "Spark has no microphone to use. To record an audio clip, let this site use your microphone in your browser's settings.";
 /** And what a video clip's recorder says once there's a camera but no microphone. */
-export const SILENT_CLIP = "Ember has no microphone to use, so the clip will have no sound.";
+export const SILENT_CLIP = "Spark has no microphone to use, so the clip will have no sound.";
 /** What either says once the browser wouldn't record. */
 export const NOT_RECORDED = "Your browser couldn't record a clip. Try again, or upload one from your computer.";
 

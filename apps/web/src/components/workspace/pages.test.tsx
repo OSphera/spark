@@ -138,7 +138,7 @@ describe("Workspace layout", () => {
     });
     const { show, navigate } = await freshWorkspace();
     show("/searches");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Ember. Check your connection and try again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach Spark. Check your connection and try again.");
     expect(screen.getByText("Loading…")).toBeInTheDocument();
 
     // Straight from the one that couldn't load them.

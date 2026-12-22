@@ -127,7 +127,7 @@ describe("Send a message", () => {
     const ada = await connect(room, "Ada");
     const original = await post(ada, "<p>Mine</p>");
     const old = await connect(room, ada.session, "outdated");
-    const reload = { type: "error", message: "Ember has been updated. Reload the page to keep chatting." };
+    const reload = { type: "error", message: "Spark has been updated. Reload the page to keep chatting." };
     expect(await old.next("error")).toEqual(reload);
 
     // It sends what was typed as it was typed, which the room would read as markup.

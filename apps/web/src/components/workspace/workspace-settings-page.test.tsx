@@ -1155,7 +1155,7 @@ describe("Ways to join", () => {
     expect(within(ways).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Open", "Join link", "Email domain", "Single sign-on"]);
     const open = await way("Open");
     expect(open).not.toBeChecked();
-    expect(open).toHaveAccessibleDescription("Anyone can create an account at Ember's sign-up page.");
+    expect(open).toHaveAccessibleDescription("Anyone can create an account at Spark's sign-up page.");
     const link = await way("Join link");
     expect(link).toBeChecked();
     expect(link).toHaveAccessibleDescription("Anyone with the link can create an account.");

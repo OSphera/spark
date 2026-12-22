@@ -170,14 +170,14 @@ export function SsoSetup({ sso, onSaved, onClose, onFailed }: Props) {
             <ol aria-label="Steps to set up your provider" className="mb-4 flex list-decimal flex-col gap-2 ps-5">
               <li>
                 In your provider, create a web app that uses the authorization code flow with PKCE. Let it give refresh tokens, often called the refresh
-                token grant or <code>offline_access</code>, so that Ember checks every hour that each person may still sign in. Without them, it checks
+                token grant or <code>offline_access</code>, so that Spark checks every hour that each person may still sign in. Without them, it checks
                 only as people sign in.
               </li>
               <li>
                 Set its redirect URI to <strong className="wrap-anywhere">{`${origin}${SSO_CALLBACK_PATH}`}</strong>.
               </li>
               <li>
-                Optional: to sign people out of Ember when they sign out of your provider, set its back-channel logout URI to{" "}
+                Optional: to sign people out of Spark when they sign out of your provider, set its back-channel logout URI to{" "}
                 <strong className="wrap-anywhere">{`${origin}${SSO_LOGOUT_PATH}`}</strong>.
               </li>
               <li>{secret ? "Choose a button name and who can sign in." : "Enter the app's details below."}</li>
@@ -259,8 +259,8 @@ export function SsoSetup({ sso, onSaved, onClose, onFailed }: Props) {
         ) : (
           <>
             <DialogDescription className="mb-4 leading-[1.65]">
-              Ember found your provider, but it first uses the Client ID and secret as someone signs in. Once <em>Single sign-on</em> is on, sign in
-              with your provider in a private window to check them.
+              Spark connected to your sign-in provider and saved these details. Turn <em>Single sign-on</em> on, then sign in once from a private
+              window (or from your community’s Chat page) to confirm everything works.
             </DialogDescription>
             <Actions back={null} next={close} nextLabel="Done" />
           </>

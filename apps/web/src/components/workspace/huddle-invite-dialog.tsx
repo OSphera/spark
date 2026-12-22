@@ -20,7 +20,7 @@ import { DIALOG, DIALOG_BACKDROP, DIALOG_CLOSE, DIALOG_TITLE, MAIN_ACTION, OTHER
 import { UserAvatar } from "./user-avatar";
 
 /** What Invite people says when the huddle couldn't ask its room to invite anyone, which it can't while its connection to the room is down. */
-export const INVITATION_UNSENT = "Ember couldn’t send the invitation while the huddle reconnects. Try again in a moment.";
+export const INVITATION_UNSENT = "Spark couldn’t send the invitation while the huddle reconnects. Try again in a moment.";
 
 /**
  * Who's in a room, for Invite people: a direct message's people at once, as the room lists them, and a
@@ -171,7 +171,7 @@ export function HuddleInviteDialog({ huddle, room, meId, opener, onClose, onFail
           Invite people
         </DialogTitle>
         <DialogDescription className="leading-[1.65] text-muted-foreground wrap-anywhere">
-          People in {place} who aren’t in the huddle. Ember rings whoever you invite, unless they’ve turned {direct ? "its" : "the room’s"} notifications off.
+          People in {place} who aren’t in the huddle. Spark rings whoever you invite, unless they’ve turned {direct ? "its" : "the room’s"} notifications off.
         </DialogDescription>
 
         {searchable && (

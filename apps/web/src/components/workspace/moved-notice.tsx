@@ -25,7 +25,7 @@ export function MovedNotice() {
   return (
     <div role="status" className="flex items-center gap-3 rounded-[10px] border bg-background py-1 ps-4 pe-1 shadow-[0_8px_24px_#00000012]">
       <p className="min-w-0">
-        Ember has moved to <strong className="wrap-anywhere">{customDomain}</strong>.{" "}
+        Spark has moved to <strong className="wrap-anywhere">{customDomain}</strong>.{" "}
         <a href={there} onClick={goThere} className="font-medium whitespace-nowrap underline">
           Go there
         </a>

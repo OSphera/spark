@@ -528,7 +528,7 @@ describe("Rename the workspace", () => {
     act(() => WorkspaceSocket.all[0]!.welcome(ada));
     act(() => WorkspaceSocket.all[0]!.receive({ type: "account.updated", account: { ...EMBER, name: "Analytical Engines" } }));
     expect(screen.getByRole("heading", { level: 2, name: "Analytical Engines" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
   });
 
   it("renames the workspace from its settings, and the rail takes the new name, and the sidebar back in a room", async () => {
@@ -542,7 +542,7 @@ describe("Rename the workspace", () => {
     await user.type(name, "Analytical Engines{Enter}");
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Changes saved.");
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
     expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("aria-current", "page");
     // Community settings take the sidebar's place.
     await user.click(screen.getByRole("link", { name: "Go Back" }));
@@ -563,7 +563,7 @@ describe("Rename the workspace", () => {
 
     // The field too, which follows the workspace until it's typed in.
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Community name" })).toHaveValue("Analytical Engines"));
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
   });
 
   it("keeps a name the workspace socket says over a save answered after it said so, which may be older", async () => {
@@ -584,7 +584,7 @@ describe("Rename the workspace", () => {
     answerSave();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Changes saved.");
-    expect(screen.getByRole("link", { name: "Ember home" })).toHaveAttribute("title", "Analytical Engines");
+    expect(screen.getByRole("link", { name: "Spark home" })).toHaveAttribute("title", "Analytical Engines");
   });
 });
 
@@ -627,7 +627,7 @@ describe("Custom domain", () => {
   const DOMAIN = "chat.example.com";
   const MOVED: Account = { ...EMBER, customDomain: DOMAIN };
   /** The notice in a tab left open at another address. */
-  const movedNotice = () => screen.queryByText((_, element) => element?.tagName === "P" && element.textContent === `Ember has moved to ${DOMAIN}. Go there`);
+  const movedNotice = () => screen.queryByText((_, element) => element?.tagName === "P" && element.textContent === `Spark has moved to ${DOMAIN}. Go there`);
 
   it("moves a page opened at any other address to the same page at Ember's custom domain, before showing anything", async () => {
     history.replaceState(null, "", "/rooms/general?ref=email#top");
@@ -824,7 +824,7 @@ describe("Huddles", () => {
 
 describe("Workspace logo", () => {
   const LOGO = "/account/logo?v=20261017120000";
-  const brand = () => screen.getByRole("link", { name: "Ember home" }).querySelector("img");
+  const brand = () => screen.getByRole("link", { name: "Spark home" }).querySelector("img");
 
   it("shows the workspace's logo before anyone signs in", async () => {
     serve({ signedIn: false, account: { ...EMBER, logo: LOGO } });
