@@ -74,10 +74,11 @@ async function discoveryOf(provider: SsoProvider): Promise<Discovery | null> {
  * Where to sign in at the provider, for a browser at `origin` to come back to `returnPath` from, and the
  * `Set-Cookie` that keeps the state it goes with, with a new nonce and code verifier.
  */
-async function signInAt(request: Request, provider: SsoProvider, discovery: Discovery, origin: string, returnPath: string) {
+async function signInAt(request: Request, provider: SsoProvider, discovery: Discovery, origin: string, returnPath: string, fromSite = false) {
   const [state, nonce, verifier] = [newSessionToken(), randomValue(), randomValue()];
   const location = await authorizationUrl(provider, discovery, { redirectUri: redirectUriOf(origin), state, nonce, verifier, scopes: provider.scopes });
-  const cookie = stateCookie(request, STATE_COOKIE, { state, returnPath, connecting: false, extras: [nonce, verifier] }, STATE_MAX_AGE_SECONDS);
+  const extras = fromSite ? [nonce, verifier, "site"] : [nonce, verifier];
+  const cookie = stateCookie(request, STATE_COOKIE, { state, returnPath, connecting: false, extras }, STATE_MAX_AGE_SECONDS);
   return { location, cookie };
 }
 
@@ -101,7 +102,9 @@ export async function startSsoSignIn(request: Request, env: Env): Promise<Respon
   if (origin !== url.origin) return redirect(new URL(`${url.pathname}${url.search}`, origin).href);
   const discovery = await discoveryOf(provider);
   if (!discovery) return backToSignIn(request, "failed");
-  const { location, cookie } = await signInAt(request, provider, discovery, origin, returnPathOf(url.searchParams.get("return_to"), origin));
+  const fromSite = url.searchParams.get("from_site") === "1" && (await workspace(env).framingSite()) !== null;
+  const returnPath = fromSite ? "/" : returnPathOf(url.searchParams.get("return_to"), origin);
+  const { location, cookie } = await signInAt(request, provider, discovery, origin, returnPath, fromSite);
   return redirect(location, cookie);
 }
 
@@ -117,10 +120,13 @@ export async function finishSsoSignIn(request: Request, env: Env): Promise<Respo
   return answer;
 }
 
-/** The nonce and code verifier a sign-in's cookie keeps, after its state and page, or null without them. */
-function secretsKept(kept: KeptState): { nonce: string; verifier: string } | null {
-  const [nonce, verifier] = kept.extras;
-  return nonce && verifier && kept.extras.length === 2 ? { nonce, verifier } : null;
+/** The nonce, code verifier, and optional paired-site flag a sign-in's cookie keeps, or null without them. */
+function secretsKept(kept: KeptState): { nonce: string; verifier: string; fromSite: boolean } | null {
+  const [nonce, verifier, flag] = kept.extras;
+  if (!nonce || !verifier) return null;
+  if (kept.extras.length === 2) return { nonce, verifier, fromSite: false };
+  if (kept.extras.length === 3 && flag === "site") return { nonce, verifier, fromSite: true };
+  return null;
 }
 
 /**
@@ -157,9 +163,12 @@ async function signedInWithSso(request: Request, env: Env): Promise<Response> {
   const token = newSessionToken();
   const digest = await tokenDigest(token, env.SESSION_SECRET);
   const user = await workspace(env).signInElsewhere(provider.issuer, member, begun.begunAt, digest, clientOf(request), keeping);
-  // Someone new chooses how people here see them first.
-  if (user === "joined") return redirect(new URL(welcomePath(kept.returnPath), request.url).href, sessionCookie(request, token));
-  if (typeof user === "string") return backToSignIn(request, user);
+  if (user !== "joined" && typeof user === "string") return backToSignIn(request, user);
+  const site = await workspace(env).framingSite();
+  // Returning to the paired community's /chat: never show Spark's separate /welcome profile prompt.
+  if (secrets.fromSite && site !== null) return redirect(`${site}/chat`, sessionCookie(request, token));
+  // Standalone unpaired Spark lets someone new choose how people here see them first; paired community Chat already carries their community identity.
+  if (user === "joined" && site === null) return redirect(new URL(welcomePath(kept.returnPath), request.url).href, sessionCookie(request, token));
   return redirect(new URL(kept.returnPath, request.url).href, sessionCookie(request, token));
 }
 

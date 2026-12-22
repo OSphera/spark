@@ -39,22 +39,23 @@ const WEB_ANALYTICS_BEACON = "https://static.cloudflareinsights.com/beacon.min.j
  * hashes, in base64, are `scriptHashes`, and, with `turnstile`, Turnstile's check. Sockets name the
  * host, since Safari reads `'self'` as the page's own scheme alone, and on plain HTTP, as `wrangler dev`
  * serves it, previews' images may load over plain HTTP too. Written once for each host, scheme, set of
- * hashes and check, since every answer gets one.
+ * hashes, check and site, since every answer gets one. With `site`, the one an administrator named
+ * (framing.ts), that site's pages may show this one inside them; without, only Ember's own may.
  */
-export function contentSecurityPolicy(request: Request, scriptHashes: readonly string[] = [], turnstile = false): string {
+export function contentSecurityPolicy(request: Request, scriptHashes: readonly string[] = [], turnstile = false, site: string | null = null): string {
   const { host } = urlOf(request);
   const https = isHttps(request);
-  const key = `${https ? "https" : "http"} ${host} ${scriptHashes.join(" ")}${turnstile ? " turnstile" : ""}`;
+  const key = `${https ? "https" : "http"} ${host} ${scriptHashes.join(" ")}${turnstile ? " turnstile" : ""}${site === null ? "" : ` in ${site}`}`;
   let policy = policies.get(key);
   if (policy === undefined) {
-    policy = writePolicy(host, https, scriptHashes, turnstile);
+    policy = writePolicy(host, https, scriptHashes, turnstile, site);
     if (policies.size >= MAX_POLICIES) policies.delete(policies.keys().next().value!);
     policies.set(key, policy);
   }
   return policy;
 }
 
-function writePolicy(host: string, https: boolean, scriptHashes: readonly string[], turnstile: boolean): string {
+function writePolicy(host: string, https: boolean, scriptHashes: readonly string[], turnstile: boolean, site: string | null): string {
   return [
     "default-src 'self'",
     ["script-src 'self'", WEB_ANALYTICS_BEACON, ...scriptHashes.map((hash) => `'sha256-${hash}'`), ...(turnstile ? [TURNSTILE_ORIGIN] : [])].join(" "),
@@ -68,7 +69,7 @@ function writePolicy(host: string, https: boolean, scriptHashes: readonly string
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'self'",
+    `frame-ancestors 'self'${site === null ? "" : ` ${site}`}`,
     `report-uri ${CSP_REPORT_PATH}`,
   ].join("; ");
 }

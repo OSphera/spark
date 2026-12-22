@@ -115,6 +115,14 @@ export function SingleSignOnSettings({ sso, checked, onCheckedChange, setAside =
           aria-describedby="sso-description"
         />
       </div>
+      {/* Setting it up by the switch turns it on as that's saved. This way it stays off, so that the people here can connect before anyone new joins with it. */}
+      {sso === null && !checked && setAside === null && (
+        <div className="flex">
+          <button type="button" onClick={() => onSetUp()} className={BUTTON}>
+            Set up, and leave off
+          </button>
+        </div>
+      )}
       {sso !== null && setAside === null && (
         <div className="flex flex-wrap gap-2.5">
           <button type="button" onClick={() => onSetUp()} disabled={forgetting} className={BUTTON}>

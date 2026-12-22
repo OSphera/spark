@@ -16,6 +16,7 @@ account, as [Deploying](#deploying) describes.
   - [A custom domain](#a-custom-domain)
   - [Who can join](#who-can-join)
   - [Single sign-on](#single-sign-on)
+  - [Showing Spark inside another site](#showing-spark-inside-another-site)
   - [Sending email](#sending-email)
   - [Inviting people by email](#inviting-people-by-email)
   - [Push notifications](#push-notifications)
@@ -583,6 +584,23 @@ in a browser.
 Zitadel's refresh tokens last 90 days by default however often they're used, after which the hourly
 check finds the provider no longer takes one and the person signs in again; raise the refresh token
 expiration in the instance's OIDC settings for longer.
+
+### Showing Spark inside another site
+
+A community with a site of its own can open its rooms in the middle of that site's pages. No site can until
+an administrator names one, under **Show this chat inside another site** in Domain settings: one address,
+such as `https://community.example.com`, with nothing after it. Spark then lets that site's pages, and no
+other's, show home, the rooms and the sign-in page. Pages that change someone's account or the workspace
+still open only by themselves. The site has to allow Spark's address in its own policy too (`frame-src`).
+
+The two addresses should share a registered domain, as `chat.example.com` and `community.example.com` do:
+then a browser sends Spark's session cookie into the frame. On unrelated domains it doesn't, and people are
+asked to sign in there each time, which won't last. Signing in with single sign-on happens with Spark open by
+itself, since providers refuse to be framed. Browsers don't ask to allow notifications from inside a frame
+either, so people turn those on with Spark open by itself.
+
+Inside a frame Spark leaves out its rail, as the site around it has a menu of its own. Emptying the address
+takes effect as a page is next loaded.
 
 ### Sending email
 

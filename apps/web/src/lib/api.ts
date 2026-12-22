@@ -107,6 +107,7 @@ import {
   type YourAssistantChanged,
   type YourAssistantChanges,
 } from "@ember/protocol";
+import { FRAMING_PATH, type Framing } from "@ember/protocol/framing";
 import type { Agent, AgentAnswer, AgentChanges, Agents, AgentSettings, AgentTrial, AgentTrialAnswer, AvailableAgent, AvailableAgents, NewAgent } from "@ember/protocol/agents";
 import type {
   AgentToolPicks,
@@ -476,6 +477,16 @@ export async function fetchCustomStyles(): Promise<string> {
 /** Saves the workspace's custom CSS, answering the workspace as it is then. Fails with a 403 ApiError for anyone but an administrator. */
 export async function changeCustomStyles(customStyles: string): Promise<Account> {
   return (await request<{ account: Account }>("/api/account/custom_styles", { method: "PATCH", body: JSON.stringify({ customStyles }) })).account;
+}
+
+/** The site whose pages may show this one inside them, for Domain settings. Fails with a 403 ApiError for anyone but an administrator. */
+export async function fetchFramingSite(): Promise<string | null> {
+  return (await request<Framing>(FRAMING_PATH)).site;
+}
+
+/** Saves that site, or null for none, answering it. Fails with a 403 ApiError for anyone but an administrator. */
+export async function changeFramingSite(site: string | null): Promise<string | null> {
+  return (await request<Framing>(FRAMING_PATH, { method: "PUT", body: JSON.stringify({ site } satisfies Framing) })).site;
 }
 
 /** The active bots, by name, each with its key and its rooms. Fails with a 403 ApiError for anyone but an administrator. */

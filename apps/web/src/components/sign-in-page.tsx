@@ -12,7 +12,7 @@ import {
   withEmailAddress,
   type Me,
 } from "@ember/protocol";
-import { ssoSignInPath } from "@ember/protocol/sso";
+import { SSO_SIGN_IN_PATH, ssoSignInPath } from "@ember/protocol/sso";
 import { AuthAlternative } from "@/components/auth-alternative";
 import { AUTH_FORM, AuthCard, AuthHeading, AuthPage, Problem, type SignedOutWorkspace } from "@/components/auth-page";
 import { FIELD_INPUT, Field, PRIMARY_BUTTON, SubmitButton } from "@/components/field";
@@ -20,6 +20,7 @@ import { GuestSignIn } from "@/components/guest-sign-in";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTitle } from "@/hooks/use-title";
+import { isFramed } from "@/lib/framed";
 import { ApiError, signIn } from "@/lib/api";
 import { forgetJoiningProblem, joiningProblemOnArrival } from "@/lib/joining";
 import { returnPath } from "@/lib/return-path";
@@ -82,17 +83,31 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
     }
   }
 
+  const framed = isFramed();
+  if ((workspace.account.ssoOnly || framed) && workspace.signInWithSso !== null) {
+    const href = framed ? `${SSO_SIGN_IN_PATH}?from_site=1` : ssoSignInPath(returnPath());
+    return (
+      <AuthPage workspace={workspace}>
+        {problem && <Problem>{problem}</Problem>}
+        <AuthCard>
+          <AuthHeading title={workspace.account.name} logo={workspace.account.logo}>
+            {framed ? "Continue to the conversation." : "Welcome back. Pick up the conversation."}
+          </AuthHeading>
+          <Button asChild className={PRIMARY_BUTTON}>
+            <a href={href} target={framed ? "_top" : undefined}>
+              {framed ? "Continue to Chat" : `Continue with ${workspace.signInWithSso}`}
+            </a>
+          </Button>
+        </AuthCard>
+      </AuthPage>
+    );
+  }
   if (workspace.account.ssoOnly) {
     return (
       <AuthPage workspace={workspace}>
         {problem && <Problem>{problem}</Problem>}
         <AuthCard>
           <AuthHeading title={`Sign in to ${workspace.account.name}`} logo={workspace.account.logo}>Welcome back. Pick up the conversation.</AuthHeading>
-          {workspace.signInWithSso !== null && (
-            <Button asChild className={PRIMARY_BUTTON}>
-              <a href={ssoSignInPath(returnPath())}>Sign in with {workspace.signInWithSso}</a>
-            </Button>
-          )}
         </AuthCard>
       </AuthPage>
     );
@@ -149,7 +164,8 @@ export function SignInPage({ workspace, onSignedIn }: { workspace: SignedOutWork
             {workspace.passwordResetCodes && <AuthAlternative question="Forgot your password?" action="Reset it" href={withEmailAddress(PASSWORD_RESET_PATH, emailAddress)} />}
             {/* The Worker opens the page this tab was sent here from once it's signed in. The tab keeps it too, for a try that fails. */}
             {workspace.signInWithSso !== null && (
-              <AuthAlternative question="Use single sign-on?" action={`Sign in with ${workspace.signInWithSso}`} href={ssoSignInPath(returnPath())} />
+              // Providers refuse to be shown inside another site's page, so from there it opens by itself.
+              <AuthAlternative question="Use single sign-on?" action={`Sign in with ${workspace.signInWithSso}`} href={ssoSignInPath(returnPath())} newWindow={isFramed()} />
             )}
             {signsUpOpenly(workspace.account) ? (
               <AuthAlternative question="New here?" action="Create an account" href={SIGN_UP_PATH} />
