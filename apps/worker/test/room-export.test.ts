@@ -132,6 +132,12 @@ describe("Download a room's messages", () => {
       text: "notes.txt",
       attachment: { name: "notes.txt", content_type: "text/plain", byte_size: 5, url: expect.stringMatching(/^https:\/\/ember\.test\/.+/) },
     });
+
+    // Its address opens the file for someone signed in who's in the room, and for nobody else who has the download.
+    const path = (second!.attachment.url as string).slice("https://ember.test".length);
+    const opened = await api(path, { headers: { Cookie: gracie.cookie } });
+    expect([opened.status, await textOf(opened)]).toEqual([200, "hello"]);
+    expect((await api(path, { redirect: "manual" })).status).toBe(302);
   });
 
   it("pages through a room longer than a page, in order", async () => {
