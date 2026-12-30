@@ -901,7 +901,7 @@ describe("Bots read messages", () => {
     expect((await postAs(fileKey, room.id, "Hello")).status).toBe(401);
     const earthAddress = await addressFor(bot.key, earth);
     expect((await apiWith({}, earthAddress.replace(/^(.+?\/rooms\/[^/]+\/)[^/]+/, `$1${fileKey}`))).status).toBe(401);
-    expect((await apiWith({}, moonAddress.replace(`/rooms/${room.id}/`, `/rooms/${general}/`))).status).toBe(404);
+    expect((await apiWith({}, moonAddress.replace(`/rooms/${room.id}/`, `/rooms/${general}/`))).status).toBe(401);
     const unsigned = await apiWith({}, moonAddress.replace(/\/[^/]+\/moon\.jpg$/, "/signature/moon.jpg"));
     expect([unsigned.status, await unsigned.text()]).toEqual([404, ""]);
 
