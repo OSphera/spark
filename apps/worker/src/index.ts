@@ -752,7 +752,7 @@ async function deleteAccount(request: Request, env: Env): Promise<Response> {
   if (deleted === "password needed") return problem(422, currentPassword ? CURRENT_PASSWORD_WRONG : DELETION_PASSWORD_NEEDED);
   if (deleted === "name needed") return problem(422, DELETION_NAME_NEEDED);
   if (deleted === "only administrator") return problem(409, ONLY_ADMINISTRATOR);
-  return new Response(null, { status: 204, headers: { "Set-Cookie": expiredSessionCookie(request) } });
+  return signedOut(request);
 }
 
 /**
@@ -779,6 +779,14 @@ async function removeAvatar(request: Request, env: Env): Promise<Response> {
 }
 
 /**
+ * What signing this browser out answers: it forgets its session, and drops what it kept of the site, so
+ * whoever uses a shared computer next can't open the last person's pictures from its cache. A browser
+ * that doesn't clear its cache by `Clear-Site-Data` ignores it, as Safari's engine did when tried on
+ * macOS 27, and there `Vary: Cookie` keeps a file for the session that opened it (files/serving.ts).
+ */
+const signedOut = (request: Request) => new Response(null, { status: 204, headers: { "Set-Cookie": expiredSessionCookie(request), "Clear-Site-Data": '"cache"' } });
+
+/**
  * Signs this browser out. Its session's sockets close in every room its person is in, so its other tabs
  * go to sign in at once. The rooms close them once this has answered, so a room that can't be reached
  * doesn't keep anyone signed in. The app sends the endpoint of the push subscription it ended first, if
@@ -786,7 +794,7 @@ async function removeAvatar(request: Request, env: Env): Promise<Response> {
  */
 async function endSession(request: Request, env: Env): Promise<Response> {
   await signOut(request, env, signOutEndpointOf(await jsonBodyOf(request)));
-  return new Response(null, { status: 204, headers: { "Set-Cookie": expiredSessionCookie(request) } });
+  return signedOut(request);
 }
 
 /**
