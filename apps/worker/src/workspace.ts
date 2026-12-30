@@ -443,6 +443,7 @@ const accountOf = (
     huddleScreens,
     huddleVideo,
     groupingMinutes,
+    welcomeConversations,
     updatedAt,
     storedLogo,
   }: JoinableAccount,
@@ -470,6 +471,8 @@ const accountOf = (
   huddleVideo,
   // Spark: only when an administrator chose another than the default, which pages assume (grouping.ts).
   ...(groupingMinutes !== undefined && groupingMinutes !== DEFAULT_GROUPING_MINUTES && { groupingMinutes }),
+  // Spark: only once an administrator turned it off.
+  ...(welcomeConversations === false && { welcomeConversations }),
 });
 
 /** The parts of the account that Ember AI's settings are made of. */
@@ -1501,6 +1504,7 @@ export class Workspace extends DurableObject<Env> {
         openSignUp,
         ssoJoin,
         emailDomainSignUp,
+        welcomeConversations,
       } = settings ?? {};
       const icons = changedNavigationIcons(account.navigationIcons, navigationIcons ?? {});
       const moving = customDomain !== undefined && customDomain !== account.customDomain;
@@ -1517,6 +1521,7 @@ export class Workspace extends DurableObject<Env> {
         ...(huddleScreens !== undefined && huddleScreens !== account.huddleScreens && { huddleScreens }),
         ...(huddleVideo !== undefined && huddleVideo !== account.huddleVideo && { huddleVideo }),
         ...(groupingMinutes !== undefined && groupingMinutes !== account.groupingMinutes && { groupingMinutes }),
+        ...(welcomeConversations !== undefined && welcomeConversations !== account.welcomeConversations && { welcomeConversations }),
         ...(moving && { customDomain }),
         ...(!sameDomains(otherAddresses, account.otherAddresses) && { otherAddresses }),
         ...(joinLink !== undefined && joinLink !== account.joinLink && { joinLink }),
@@ -2720,9 +2725,11 @@ export class Workspace extends DurableObject<Env> {
 
   /**
    * A DM for each of the people here, to welcome someone who joins to them, as Slack starts one with
-   * everyone for someone new: everyone active but bots and guests (`WELCOMERS`).
+   * everyone for someone new: everyone active but bots and guests (`WELCOMERS`). Spark: none once an
+   * administrator has turned that off.
    */
   private async welcomes(): Promise<Welcome[]> {
+    if ((await this.joinableAccount())?.welcomeConversations === false) return [];
     return (await this.store.welcomers()).map((user) => ({ roomId: sortableId(), user }));
   }
 

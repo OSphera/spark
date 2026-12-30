@@ -852,6 +852,15 @@ describe("Warn before notifying a room of six or more (setting)", () => {
   });
 });
 
+describe("Start a conversation with everyone when someone joins (setting)", () => {
+  it("takes its switch as true or false, beside the other settings", () => {
+    expect(parseAccountChanges({ settings: { welcomeConversations: false, restrictRoomCreation: true } })).toEqual({
+      settings: { welcomeConversations: false, restrictRoomCreation: true },
+    });
+    expect(parseAccountChanges({ settings: { welcomeConversations: "no" } })).toBe("Start a conversation with everyone when someone joins must be true or false");
+  });
+});
+
 describe("Cameras in huddles (setting)", () => {
   it("takes Cameras as true or false, beside the other settings", () => {
     expect(parseAccountChanges({ settings: { huddleCameras: false } })).toEqual({ settings: { huddleCameras: false } });

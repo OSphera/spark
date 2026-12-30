@@ -2204,6 +2204,7 @@ describe("Only administrators use @channel, @here and @everyone (settings)", () 
       "Must be admin to create new rooms",
       "Must be admin to use @channel and @here",
       "Must be admin to use @everyone",
+      "Start a conversation with everyone when someone joins",
     ]);
     for (const control of [channel, everyone]) {
       expect(control.parentElement!.querySelector("svg")).toHaveClass("iconoir-crown");
@@ -2293,6 +2294,54 @@ describe("Only administrators create rooms (setting)", () => {
     expect(within(rooms).getByRole("link", { name: "New room" })).toBeInTheDocument();
     expect(within(rooms).queryByRole("switch")).not.toBeInTheDocument();
     expect(within(rooms).queryByRole("list", { name: "Room order" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Start a conversation with everyone when someone joins (setting)", () => {
+  const NAME = "Start a conversation with everyone when someone joins";
+  const off = { ...asAdministrator.account, welcomeConversations: false };
+  showingSection("channel-settings");
+
+  it("gives administrators a switch, on until one turns it off, saved at once", async () => {
+    let account: Account = off;
+    serve(asAdministrator, { saved: () => Response.json({ account }) });
+    const { onAccountChanged, user } = showPage();
+    const welcome = await screen.findByRole("switch", { name: NAME });
+    expect(welcome).toBeChecked();
+    expect(welcome).toHaveAccessibleDescription("Best for small groups. Turn it off when many people will join.");
+
+    await user.click(welcome);
+    await waitFor(() => expect(onAccountChanged).toHaveBeenLastCalledWith(off));
+    expect(welcome).not.toBeChecked();
+
+    account = asAdministrator.account;
+    await user.click(welcome);
+    await waitFor(() => expect(onAccountChanged).toHaveBeenLastCalledWith(asAdministrator.account));
+    expect(welcome).toBeChecked();
+    expect(saved()).toEqual([{ settings: { welcomeConversations: false } }, { settings: { welcomeConversations: true } }]);
+  });
+
+  it("follows the workspace socket, for a switch moved in another tab", async () => {
+    showPage();
+    const welcome = await screen.findByRole("switch", { name: NAME });
+    act(() => workspaceSays(off));
+    expect(welcome).not.toBeChecked();
+  });
+
+  it("moves back, saying why, when it's refused", async () => {
+    serve(asAdministrator, { saved: () => Response.json({ error: "Only administrators can change the workspace" }, { status: 403 }) });
+    const { onFailed, user } = showPage();
+    const welcome = await screen.findByRole("switch", { name: NAME });
+    await user.click(welcome);
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ status: 403 })));
+    expect(welcome).toBeChecked();
+  });
+
+  it("isn't shown to members", async () => {
+    serve(asMember);
+    showPage(asLinus);
+    await screen.findByText("Community admins manage room order and permissions.");
+    expect(screen.queryByRole("switch", { name: NAME })).not.toBeInTheDocument();
   });
 });
 

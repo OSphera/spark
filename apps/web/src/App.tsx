@@ -68,7 +68,8 @@ const isSameAccount = (a: Account, b: Account) =>
   a.huddleCameras === b.huddleCameras &&
   a.huddleScreens === b.huddleScreens &&
   a.huddleVideo === b.huddleVideo &&
-  a.groupingMinutes === b.groupingMinutes;
+  a.groupingMinutes === b.groupingMinutes &&
+  a.welcomeConversations === b.welcomeConversations;
 
 export function App() {
   // Undefined until the server says whether Ember is set up.
