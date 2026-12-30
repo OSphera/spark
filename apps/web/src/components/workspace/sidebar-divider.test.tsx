@@ -41,6 +41,11 @@ describe("widthAfterKey", () => {
 });
 
 describe("SidebarDivider", () => {
+  it("is left out for a finger, whose strip would cover the ends of the rows", () => {
+    render(<SidebarDivider />);
+    expect(screen.getByRole("separator", { name: "Resize the sidebar" })).toHaveClass("touch:hidden");
+  });
+
   it("leaves the usual width alone until it's moved", () => {
     render(<SidebarDivider />);
     expect(dragged()).toBe("");
