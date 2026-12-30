@@ -20,8 +20,10 @@ import { BLANK, EMPTY, FORBIDDEN, NOT_FOUND, type BotPage } from "../chat-room";
 import { originFor } from "../custom-domain";
 import type { Env } from "../env";
 import { etagOf, isFresh } from "../etag";
+import { botFileUrl } from "../files/addresses";
 import { objectKey, previewKey } from "../files/blobs";
 import { FormError, formBoundaryOf, FormReader, isFormType } from "../files/form-parts";
+import { isSignedAddress, servedFile } from "../files/serving";
 import { storeArriving, withPreview } from "../files/streamed";
 import { NO_STORAGE } from "../files/uploads";
 import { urlOf } from "../request-url";
@@ -35,8 +37,10 @@ import { railsJson } from "./rails-json";
 import { payloadOf, slackMessage, slackPayloadOf, type SlackError, type SlackPayload } from "./slack";
 
 // The bot API: a bot posts text or a file to a room it's in, and reads it, at /rooms/<room id>/<bot
-// key>/messages, and edits, deletes and boosts its messages under that. The key is all a bot has, so
-// these routes never read a session cookie, which leaves another site's page nothing to forge. The key
+// key>/messages, and edits, deletes and boosts its messages under that, and opens the room's files at
+// the addresses its messages give it, under the room's with a key for each file in its key's place
+// (`botFileUrl`). The key is all a bot has, so these routes never read a session cookie, which leaves
+// another site's page nothing to forge. The key
 // can also come as `Authorization: Bearer <bot key>` to /bot/rooms/<room id>/messages and what's under it,
 // an address with no key in it for a log to record. At
 // /rooms/<room id>/<bot key>/slack, a bot posts what a Slack incoming webhook is sent instead
@@ -52,6 +56,8 @@ const BOT_BOOST = /^\/rooms\/([^/.]+)\/([^/.]+)\/messages\/([^/.]+)\/boosts\/([^
 /** A room's address for a bot's Slack-compatible webhook, and one of its messages' there. */
 const BOT_SLACK = /^\/rooms\/([^/.]+)\/([^/.]+)\/slack$/;
 const BOT_MESSAGE_SLACK = /^\/rooms\/([^/.]+)\/([^/.]+)\/messages\/([^/.]+)\/slack$/;
+/** A room's file at the address for bots its messages give (`botFileUrl`): the key for that file, the file's own, its address's signature, and any name. */
+const BOT_FILE = /^\/rooms\/([^/.]+)\/([^/.]+)\/files\/([^/]+)\/([^/]+)\/./;
 
 /**
  * The same addresses with no key in them, for a bot that sends its key as `Authorization: Bearer`, under
@@ -67,8 +73,8 @@ const BOT_HUDDLE = /^\/bot\/rooms\/([^/.]+)\/huddle(?:\.json)?$/;
 /** The rooms a bot is in, which only a key in an `Authorization` header lists. */
 const BOT_ROOMS = /^\/bot\/rooms(?:\.json)?$/;
 
-/** A key in a room's address for bots, as Campfire's `LogScrubbingFormatter` finds one, or in its Slack-compatible webhook's. */
-const BOT_KEY_IN_PATH = /(\/rooms\/[^/\s]+\/)[^/\s]+(?=\/(?:messages|slack)\b)/g;
+/** A key in a room's address for bots, as Campfire's `LogScrubbingFormatter` finds one, or in its Slack-compatible webhook's, or its files'. */
+const BOT_KEY_IN_PATH = /(\/rooms\/[^/\s]+\/)[^/\s]+(?=\/(?:messages|slack|files)\b)/g;
 
 /**
  * The most bytes of text a bot can post: no more than `MAX_MESSAGE_HTML_LENGTH` characters, since none
@@ -112,6 +118,8 @@ export function botAction(request: Request, env: Env, pathname: string): (() => 
   if (slack && method === "POST") return () => postSlackMessage(request, env, slack[1]!, slack[2]!);
   const slackMessage = pathname.match(BOT_MESSAGE_SLACK);
   if (slackMessage && (method === "POST" || method === "PUT" || method === "PATCH")) return () => replaceWithSlackMessage(request, env, slackMessage[1]!, slackMessage[2]!, slackMessage[3]!);
+  const file = pathname.match(BOT_FILE);
+  if (file && (method === "GET" || method === "HEAD")) return () => showFile(request, env, file[1]!, file[2]!, file[3]!, file[4]!);
   return keylessAction(request, env, pathname);
 }
 
@@ -160,7 +168,7 @@ function agreeing(request: Request, key: string, answer: () => Promise<Response>
 }
 
 /** Whether `pathname` is one of the bot API's addresses, whose failures answer JSON. */
-export const isBotPath = (pathname: string) => [BOT_MESSAGES, BOT_MESSAGE, BOT_BOOSTS, BOT_BOOST, BOT_SLACK, BOT_MESSAGE_SLACK].some((route) => route.test(pathname));
+export const isBotPath = (pathname: string) => [BOT_MESSAGES, BOT_MESSAGE, BOT_BOOSTS, BOT_BOOST, BOT_SLACK, BOT_MESSAGE_SLACK, BOT_FILE].some((route) => route.test(pathname));
 
 /** `text` with every bot key in an address `[FILTERED]`, as Campfire's log lines have them. */
 export const withoutBotKeys = (text: string) => text.replace(BOT_KEY_IN_PATH, "$1[FILTERED]");
@@ -354,7 +362,7 @@ async function updateMessage(request: Request, env: Env, roomId: RoomId, key: st
   if (edited === NOT_FOUND) return exception(404);
   if (edited === FORBIDDEN) return head(403);
   if (typeof edited === "string") return unprocessable(edited);
-  return renderedMessage(request, env, arrived, edited);
+  return renderedMessage(request, env, key, arrived, edited);
 }
 
 /**
@@ -369,12 +377,12 @@ async function updateFileMessage(request: Request, env: Env, roomId: RoomId, key
   const updated = attachment.kind === "file" ? await postFile(env, roomId, key, access, form, attachment, messageId) : await removeFile(env, roomId, key, messageId);
   if (updated instanceof Response) return updated;
   if (typeof updated === "string") return updated === FORBIDDEN ? head(403) : exception(404);
-  return renderedMessage(request, env, access, updated);
+  return renderedMessage(request, env, key, access, updated);
 }
 
-/** `message` as the list writes it, answered as `render :show` does. */
-async function renderedMessage(request: Request, env: Env, { customDomain }: BotKeyAccess, message: Message): Promise<Response> {
-  const [json] = await messagesJson(env, originFor(request, customDomain), [message]);
+/** `message` as the list writes it for the bot whose key is `key`, answered as `render :show` does. */
+async function renderedMessage(request: Request, env: Env, key: string, access: BotKeyAccess, message: Message): Promise<Response> {
+  const [json] = await messagesJson(env, originFor(request, access.customDomain), key, access, [message]);
   return rendered(json, 200);
 }
 
@@ -546,13 +554,13 @@ async function listMessages(request: Request, env: Env, roomId: RoomId, key: str
   if (access instanceof Response) return access;
   const url = urlOf(request);
   const thread = present(url.searchParams.get("thread"));
-  if (thread !== undefined) return listThread(request, env, roomId, access, thread);
+  if (thread !== undefined) return listThread(request, env, roomId, key, access, thread);
   const cursor = { before: present(url.searchParams.get("before")), after: present(url.searchParams.get("after")) };
   const page = await env.CHAT_ROOM.getByName(roomId).botPage(roomId, cursor);
   if (!page) return exception(404);
 
   const origin = originFor(request, access.customDomain);
-  const body = railsJson(await messagesJson(env, origin, page.messages.filter((message) => !message.deleted)));
+  const body = railsJson(await messagesJson(env, origin, key, access, page.messages.filter((message) => !message.deleted)));
   const etag = await etagOf(body);
   const headers = new Headers({ "X-Total-Count": String(page.total), ETag: etag, "Cache-Control": REVALIDATE });
   const next = nextPage(page, cursor);
@@ -568,11 +576,11 @@ async function listMessages(request: Request, env: Env, roomId: RoomId, key: str
  * bot that answered in a thread can read what's been said there since. 404 when the room has no such
  * message or it's a reply, which has no thread.
  */
-async function listThread(request: Request, env: Env, roomId: RoomId, access: BotKeyAccess, parentId: string): Promise<Response> {
+async function listThread(request: Request, env: Env, roomId: RoomId, key: string, access: BotKeyAccess, parentId: string): Promise<Response> {
   const messages = await env.CHAT_ROOM.getByName(roomId).botThread(roomId, parentId);
   if (!messages) return exception(404);
   const origin = originFor(request, access.customDomain);
-  const body = railsJson(await messagesJson(env, origin, messages.filter((message) => !message.deleted)));
+  const body = railsJson(await messagesJson(env, origin, key, access, messages.filter((message) => !message.deleted)));
   const etag = await etagOf(body);
   const headers = new Headers({ ETag: etag, "Cache-Control": REVALIDATE });
   if (isFresh(request, etag)) return new Response(null, { status: 304, headers });
@@ -608,6 +616,21 @@ async function readHuddle(request: Request, env: Env, roomId: RoomId, key: strin
   return Response.json({ huddle, captions }, { headers });
 }
 
+/**
+ * `GET /rooms/<room id>/<file's key for the bot>/files/<key>/<signature>/<name>`: one of the room's files,
+ * at the address its messages give the bot (`botFileUrl`), served as it is to a browser of someone in the
+ * room: an empty 404 unless Ember made the address for a file of the room, 401 unless the key in it opens
+ * that file for an active bot, and an empty 404 when the bot isn't in the room.
+ */
+async function showFile(request: Request, env: Env, roomId: RoomId, botKey: string, key: string, signature: string): Promise<Response> {
+  const address = { roomId, key, signature, preview: false };
+  if (!(await isSignedAddress(env.SESSION_SECRET, address))) return head(404);
+  const parts = botKeyParts(segmentText(botKey));
+  const opens = parts && (await workspace(env).botOpensFile(parts.botId, parts.token, roomId, key));
+  if (opens === null) return unknownKey();
+  return opens ? servedFile(request, env, address) : head(404);
+}
+
 /** `value` as the bot API writes JSON, answered with `status` as Rack::ETag sends a 200 or 201: with its ETag. */
 async function rendered(value: unknown, status: 200 | 201): Promise<Response> {
   const body = railsJson(value);
@@ -630,36 +653,41 @@ function nextPage({ messages, hasMore, hasNewer }: BotPage, { after }: PageCurso
 /**
  * Messages as `messages/_message.json.jbuilder` writes them, in its order of keys, each with its writer
  * as they are now and its addresses on `origin`, Ember's address (`originFor`), a file message with
- * its file after its body, and a message an AI app sent as its creator with the app's name after them,
- * both of which Campfire leaves out.
+ * its file after its body, at the address that opens it for the bot that reads the room with the key
+ * `key`, and a message an AI app sent as its creator with the app's name after them, both of which
+ * Campfire leaves out.
  */
-async function messagesJson(env: Env, origin: string, messages: Message[]) {
+async function messagesJson(env: Env, origin: string, key: string, { personal }: Pick<BotKeyAccess, "personal">, messages: Message[]) {
   const writers = await peopleJson(env, origin, messages.map(({ creator }) => creator.id));
-  return messages.map((message) => ({
-    id: message.id,
-    created_at: message.createdAt,
-    // `message.body.to_s`, in Ember's layout for rich text, with mentions and link previews as they're
-    // stored, or nothing for a file message, which has no rich text.
-    body: { plain_text: message.plainText, html: message.body === "" ? "" : `<div class="lexxy-content">\n  ${message.body}\n</div>\n` },
-    ...(message.attachment && { attachment: attachmentJson(origin, message.attachment) }),
-    // Nobody is ever deleted, so everyone who wrote a message is there.
-    creator: writers.get(message.creator.id)!,
-    ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
-    ...(message.firstReading !== undefined && { first_reading: message.firstReading }),
-    room: { id: message.roomId },
-    url: permalink(origin, message),
-  }));
+  return Promise.all(
+    messages.map(async (message) => ({
+      id: message.id,
+      created_at: message.createdAt,
+      // `message.body.to_s`, in Ember's layout for rich text, with mentions and link previews as they're
+      // stored, or nothing for a file message, which has no rich text.
+      body: { plain_text: message.plainText, html: message.body === "" ? "" : `<div class="lexxy-content">\n  ${message.body}\n</div>\n` },
+      ...(message.attachment && { attachment: await attachmentJson(env, origin, key, personal, message.attachment) }),
+      // Nobody is ever deleted, so everyone who wrote a message is there.
+      creator: writers.get(message.creator.id)!,
+      ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
+      ...(message.firstReading !== undefined && { first_reading: message.firstReading }),
+      room: { id: message.roomId },
+      url: permalink(origin, message),
+    })),
+  );
 }
 
 /**
- * A message's file as Active Storage names a blob's columns, at its address on `origin`, which is signed
- * and opens the file for whoever has it, as the room's links do, so the bot fetches it without its key.
+ * A message's file as Active Storage names a blob's columns, at the address on `origin` that opens it for
+ * the bot that reads its room with the key `key` (`botFileUrl`), since a file opens only for someone in
+ * its room, which holds a key for that file alone, so the answer holds none of the bot's. `personal`
+ * says the bot is a personal agent.
  */
-const attachmentJson = (origin: string, { name, contentType, byteSize, url }: StoredFile) => ({
+const attachmentJson = async (env: Env, origin: string, key: string, personal: boolean, { name, contentType, byteSize, url }: StoredFile) => ({
   filename: name,
   content_type: contentType,
   byte_size: byteSize,
-  url: `${origin}${url}`,
+  url: `${origin}${await botFileUrl(env.SESSION_SECRET, url, segmentText(key), personal)}`,
 });
 
 /**

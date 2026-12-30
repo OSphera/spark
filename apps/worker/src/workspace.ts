@@ -137,7 +137,7 @@ import { eachAtMost, ROOMS_AT_ONCE } from "./at-once";
 import { directoryOf, TooSoon, tooSoonAfter, versionOf } from "./avatar-tokens";
 import { banProblem, type BanProblem } from "./bans";
 import { blockedWordsVersion, type BlockedWords } from "./blocked-words";
-import { botKeyOf, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
+import { botFileTokenOf, botKeyOf, isBotToken, newBotToken, webhookTokenOf } from "./bots/keys";
 import { agentKeyDigest, KEY_USE_RECORDED_MS, newAgentToken } from "./bots/personal-agent-keys";
 import { PersonalAgentStore, type StoredPersonalAgent } from "./bots/personal-agents-store";
 import { RoomOwnerStore } from "./room-owners-store";
@@ -756,6 +756,8 @@ export interface AgentTrialAccess {
 export interface BotKeyAccess extends BotAccess {
   customDomain: string | null;
   takesClicks: boolean;
+  /** Whether it's a personal agent, the addresses of whose files are made from its key's digest (`botFileTokenOf`). */
+  personal: boolean;
 }
 
 /**
@@ -3847,6 +3849,15 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /**
+   * Whether the person `credentials` signs in is in room `roomId`, for a file of the room they open, as
+   * its messages are theirs to read only then, or null without a valid session.
+   */
+  async isInRoom(credentials: Credentials, roomId: RoomId): Promise<boolean | null> {
+    const user = await this.authenticate(credentials);
+    return user && (await this.store.isMember(roomId, user.id));
+  }
+
+  /**
    * Makes the active person `userId` an administrator or a member as the person `credentials` signs in,
    * answering them as the people directory then lists them: "forbidden" unless that's an administrator,
    * "not found" unless `userId` is someone active, or null without a valid session. A null `role`
@@ -6024,12 +6035,33 @@ export class Workspace extends DurableObject<Env> {
     const authorizedAt = Date.now();
     const [found, account] = await Promise.all([this.store.activeBotKey(botId, roomId), this.joinableAccount()]);
     if (!found || !((await this.isOwnBotKey(token, found)) || (await this.isWebhookToken(token, roomId, found)))) return null;
-    return found.member ? { bot: found.bot, authorizedAt, customDomain: account?.customDomain ?? null, takesClicks: found.webhook !== null } : "not found";
+    return found.member ? { bot: found.bot, authorizedAt, customDomain: account?.customDomain ?? null, takesClicks: found.webhook !== null, personal: found.personal !== null } : "not found";
   }
 
   /** Whether `token` is the one a delivery to the webhook of the bot `found` gives it in room `roomId`, as the webhook is now. */
   private async isWebhookToken(token: string, roomId: RoomId, { bot, token: own, webhook }: BotKey): Promise<boolean> {
     return webhook !== null && isBotToken(token, await webhookTokenOf(this.env.SESSION_SECRET, roomId, bot.id, { token: own, ...webhook }));
+  }
+
+  /**
+   * Whether the active bot `botId` opens file `fileKey` of room `roomId` with `fileToken` in its key's
+   * place: true when the token is the one `botFileTokenOf` makes of the file from the bot's token now, or
+   * from the one its webhook's deliveries give it in the room now, and it's in the room, false when it
+   * isn't in the room, and null when the token is neither, so a file's address stops working with the
+   * key it was given with. A personal agent's is made from the digest Ember keeps of its token, so it
+   * stops with a new key, and once the agent is turned off, and while `activeBotKey` doesn't find it:
+   * while its person is suspended, or held by the single sign-on provider's refusal.
+   */
+  async botOpensFile(botId: UserId, fileToken: string, roomId: RoomId, fileKey: string): Promise<boolean | null> {
+    const found = await this.store.activeBotKey(botId, roomId);
+    if (!found) return null;
+    const secret = this.env.SESSION_SECRET;
+    const { token, webhook, personal } = found;
+    const tokens = [personal ? personal.digest : token, webhook && (await webhookTokenOf(secret, roomId, botId, { token, ...webhook }))];
+    for (const given of tokens) {
+      if (given && isBotToken(fileToken, await botFileTokenOf(secret, roomId, fileKey, botId, given))) return found.member;
+    }
+    return null;
   }
 
   /**

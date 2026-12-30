@@ -33,7 +33,7 @@ import { toBase64url } from "../src/encoding";
 import { forgetProviders } from "../src/oidc";
 import { SSO_GIVE_UP_MS, type Workspace } from "../src/workspace";
 import type { WorkspaceStore } from "../src/workspace-store";
-import { api, apiWith, cookieOf, freshDeploy, origin, shown, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
+import { api, apiWith, cookieOf, freshDeploy, origin, recordedImage, shown, upload, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
 
 // Single sign-on against a fake OpenID Connect provider, which signs its tokens with keys made for the
 // suite, as Zitadel, Keycloak or any other provider would.
@@ -721,6 +721,22 @@ describe("Back-channel logout", () => {
     expect(await signsIn(second)).toBe(true);
   });
 
+  it("stops a file and its preview opening at an address saved before, for whoever it signs out", async () => {
+    const administrator = await setUpWithSso();
+    const session = await ssoSession(katherine);
+    const { rooms } = (await (await api("/api/sidebar", { headers: as(session) })).json()) as Sidebar;
+    const { url } = (await upload(administrator, rooms.find(({ kind }) => kind === "open")!.id, "moon.jpg", recordedImage("moon-thumb.jpg"))).attachment;
+    const answers = async (path: string) => {
+      const response = await api(path, { headers: as(session), redirect: "manual" });
+      return [response.status, response.headers.get("Location")];
+    };
+    expect(await answers(url)).toEqual([200, null]);
+    // This one has no preview, which is all she's told while she's signed in.
+    expect(await answers(url.replace("/files/", "/previews/"))).toEqual([404, null]);
+    expect((await logOut(await logoutToken({ sub: katherine.sub }))).status).toBe(200);
+    for (const path of [url, url.replace("/files/", "/previews/")]) expect(await answers(path), path).toEqual([302, `${origin}/session/new`]);
+  });
+
   it("ends every session an account signed in, by its subject, but nobody else's", async () => {
     const administrator = await setUpWithSso();
     const first = await ssoSession(katherine);
@@ -871,7 +887,7 @@ describe("The key of someone's own agent", () => {
     const { rooms } = (await (await api("/api/sidebar", { headers: as(owner) })).json()) as Sidebar;
     const room = rooms.find(({ kind }) => kind === "open")!.id;
     expect((await api(`/api/personal_agents/${agent.id}/rooms/${room}`, { method: "PUT", headers: as(owner) })).ok).toBe(true);
-    return { room, answers: () => answersTo(key, room) };
+    return { room, key, answers: () => answersTo(key, room) };
   }
 
   const check = async () => {
@@ -895,6 +911,27 @@ describe("The key of someone's own agent", () => {
     provider.revoked.delete(katherine.sub);
     await signedInAs(await signInWithSso(katherine));
     expect(await answers()).toEqual(TAKEN);
+  });
+
+  it("opens no file at an address it was given before while the provider refuses its person, or they're suspended", async () => {
+    const administrator = await setUpWithSso({ allowedGroups: "staff" });
+    const { room, key } = await agentOf(administrator, await ssoSession(katherine));
+    await upload(administrator, room, "moon.jpg", recordedImage("moon-thumb.jpg"));
+    const listed = (await (await api(`/bot/rooms/${room}/messages`, { headers: { Authorization: `Bearer ${key}` } })).json()) as Array<{ attachment?: { url: string } }>;
+    const address = listed.find(({ attachment }) => attachment)!.attachment!.url.slice(origin.length);
+    const opens = async () => (await api(address, { redirect: "manual" })).status;
+    expect(await opens()).toBe(200);
+
+    provider.revoked.add(katherine.sub);
+    await check();
+    expect(await opens()).toBe(401);
+    provider.revoked.delete(katherine.sub);
+    await signedInAs(await signInWithSso(katherine));
+    expect(await opens()).toBe(200);
+
+    provider.people.set(katherine.sub, { ...katherine, groups: ["alumni"] });
+    await check();
+    expect(await opens()).toBe(401);
   });
 
   it("goes on working once its person signs in again without a refresh token", async () => {

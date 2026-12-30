@@ -127,6 +127,13 @@ describe("Sign out", () => {
     expect((await api("/api/me", withCookie(grace.cookie))).status).toBe(200);
   });
 
+  it("has the browser drop what it kept of the site, so the next person at it can't open this one's pictures", async () => {
+    const { cookie } = await signIn("Ada");
+    const kept = await api("/api/me", withCookie(cookie));
+    expect(kept.headers.has("Clear-Site-Data")).toBe(false);
+    expect((await api("/api/session", { method: "DELETE", ...withCookie(cookie) })).headers.get("Clear-Site-Data")).toBe('"cache"');
+  });
+
   it("answers the same without a session", async () => {
     const response = await api("/api/session", { method: "DELETE" });
     expect(response.status).toBe(204);

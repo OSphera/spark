@@ -52,7 +52,7 @@ export function headerLine(room: ExportedRoom, exportedAt: string, version: stri
  * A message's line: its text as plain text and as the markup the room keeps, its author under the name
  * it was written with, and whose agent they are, if they're a personal agent (`owners`), the message it
  * replies to if it's a reply, the AI app that sent it if one did, its boosts and its file's address on
- * `origin`, which opens the file for whoever has it, as the room's links do.
+ * `origin`, which opens the file only for someone signed in who's in the room, as the room's links do.
  */
 export function messageLine(message: Message, origin: string, owners: AgentOwners = new Map()): string {
   const { attachment } = message;

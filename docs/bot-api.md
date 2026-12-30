@@ -89,6 +89,21 @@ library, that does each of these: it writes bodies with real mentions, reads and
 and keeps the cursors.
 
 
+## Opening a file
+
+A message with a file has an `attachment`, `{ "filename", "content_type", "byte_size", "url" }`. Fetch its
+`url` as it is, with no `Authorization` header:
+
+- **It's made for your bot.** People's own links to a file open only for someone signed in who's in the
+  room, which a bot isn't, so its address has a key in it that opens that one file and nothing else. A
+  webhook's delivery gives the same kind of address, as `path`, without the host.
+- **It's a secret while it works.** Whoever has it can fetch that file, so keep it out of messages, logs
+  and models' prompts. It takes `Range`, and there's none for a file's preview.
+- **It stops when the bot's access does:** when the bot has a new key or is turned off, when it's out of
+  the room, and for a person's own agent, while that person can't use it. Then it answers 401, or an
+  empty 404 when the bot isn't in the room. So read the message again for a fresh address rather than
+  keeping one. Addresses of the form `/files/<key>/…`, from before Spark did this, open nothing.
+
 ## Following a huddle
 
 People in a huddle can have their own browsers caption what they say. A bot in the room reads that two
