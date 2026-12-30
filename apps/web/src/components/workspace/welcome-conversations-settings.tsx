@@ -27,7 +27,7 @@ export function WelcomeConversationsRow({ saveSwitch }: Props) {
       <div className="min-w-0 flex-1 text-start">
         <div>{LABEL}</div>
         <p id="welcome-conversations-description" className="text-[0.8em] text-muted-foreground max-md:text-[12px]">
-          Best for small groups. Turn it off when many people will join.
+          Best for small groups. Turn it off when many people will join. A change only affects people who join after it.
         </p>
       </div>
       <Switch checked={moved ?? welcomeConversations} onCheckedChange={switchTo} aria-label={LABEL} aria-describedby="welcome-conversations-description" />
