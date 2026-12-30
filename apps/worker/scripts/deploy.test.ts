@@ -85,6 +85,9 @@ fi
 
 let dir: string;
 
+/** The settings a config in the test's folder has wrangler bundle the renamed Worker with (docs/upstream.md#the-name). */
+const named = () => ({ main: path.relative(dir, fileURLToPath(new URL("../../../.named-source/apps/worker/src/index.ts", import.meta.url))), build: { command: "node --run name-worker" } });
+
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "deploy-"));
   writeFileSync(path.join(dir, "pnpm"), PNPM, { mode: 0o755 });
@@ -423,6 +426,73 @@ describe("Deploy to Cloudflare's form", () => {
   });
 });
 
+describe("A config from before the build named the Worker", () => {
+  const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+  const OLD = { name: "ember", main: path.join(ROOT, "apps/worker/src/index.ts") };
+  const write = (file: string, settings: object) => {
+    writeFileSync(path.join(dir, file), `// A server's own.\n${JSON.stringify(settings, null, 2)}\n`);
+    return path.join(dir, file);
+  };
+
+  it.each([
+    ["--config", (file: string) => ["--config", file]],
+    ["--config=", (file: string) => [`--config=${file}`]],
+    ["-c", (file: string) => ["-c", file]],
+    ["-c=", (file: string) => [`-c=${file}`]],
+    ["a dry run", (file: string) => ["--config", file, "--dry-run"]],
+  ])("is refused before wrangler runs, naming the two settings to copy, and left as it was (%s)", (_, options) => {
+    const file = write("wrangler.server.jsonc", OLD);
+    const before = readFileSync(file, "utf8");
+    const { status, logs } = deploy(EVERY_SECRET, options(file));
+    expect(status).toBe(1);
+    expect(output("calls")).toBeNull();
+    expect(logs).toContain(`"main": ${JSON.stringify(named().main)},\n  "build": { "command": "node --run name-worker" }`);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(readdirSync(dir).sort()).toEqual(["pnpm", "wrangler.server.jsonc"]);
+  });
+
+  it.each([
+    ["main", () => ({ ...named(), main: OLD.main })],
+    ["build", () => ({ ...named(), build: undefined })],
+    ["build", () => ({ ...named(), build: { command: "echo" } })],
+  ])("is refused with only one of them wrong: %s", (wrong, settings) => {
+    const { status, logs } = deploy(EVERY_SECRET, ["--config", write("wrangler.server.jsonc", { ...OLD, ...settings() })]);
+    expect(status).toBe(1);
+    expect(output("calls")).toBeNull();
+    expect(logs).toContain(`its ${wrong} `);
+  });
+
+  it("is refused in TOML too", () => {
+    const file = path.join(dir, "wrangler.toml");
+    writeFileSync(file, `name = "ember"\nmain = "${OLD.main}"\n`);
+    expect(deploy(EVERY_SECRET, ["--config", file]).status).toBe(1);
+    expect(output("calls")).toBeNull();
+  });
+
+  it("is refused as the default, as a copy's own wrangler.jsonc may be", () => {
+    const scripts = path.join(dir, "checkout/apps/worker/scripts");
+    mkdirSync(scripts, { recursive: true });
+    for (const file of ["deploy.ts", "jsonc.ts", "vapid-keys.ts", "update-spark.yml"]) copyFileSync(new URL(`./${file}`, import.meta.url), path.join(scripts, file));
+    write("checkout/wrangler.jsonc", { name: "ember", main: "apps/worker/src/index.ts" });
+    const { status, logs } = deploy(EVERY_SECRET, [], { script: path.join(scripts, "deploy.ts") });
+    expect(status).toBe(1);
+    expect(output("calls")).toBeNull();
+    expect(logs).toContain('"main": ".named-source/apps/worker/src/index.ts"');
+  });
+
+  it("deploys once it has them, which the config the deploy writes without D1 keeps", () => {
+    const file = write("wrangler.server.jsonc", { ...OLD, ...named(), d1_databases: [{ binding: "DB", database_name: "ember" }] });
+    expect(deploy(EVERY_SECRET, ["--config", file]).status).toBe(0);
+    expect(JSON.parse(output("deploy-config.json")!)).toEqual({ ...OLD, ...named() });
+  });
+
+  it("asks for what wrangler.jsonc has", () => {
+    const { main, build } = dataOf(readFileSync(path.join(ROOT, "wrangler.jsonc"), "utf8")) as { main: string; build: { command: string } };
+    expect(path.resolve(ROOT, main)).toBe(path.resolve(dir, named().main));
+    expect(build.command).toBe(named().build.command);
+  });
+});
+
 describe("Where messages live", () => {
   const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
   /** A D1 database as Ember's wrangler.jsonc binds it, and as Deploy to Cloudflare writes it into a copy, with the id of the one it made. */
@@ -432,7 +502,7 @@ describe("Where messages live", () => {
   /** The options that deploy a copy's wrangler.jsonc, made in the test's folder, keeping messages in `backend`, with `databases`. */
   function copysConfig(backend: string, databases: object[] = [MADE]): string[] {
     const file = path.join(dir, "wrangler.jsonc");
-    writeFileSync(file, `// A copy's settings.\n${JSON.stringify({ name: "ember", vars: { STORAGE_BACKEND: backend }, d1_databases: databases }, null, 2)}\n`);
+    writeFileSync(file, `// A copy's settings.\n${JSON.stringify({ name: "ember", ...named(), vars: { STORAGE_BACKEND: backend }, d1_databases: databases }, null, 2)}\n`);
     return ["--config", file];
   }
 
@@ -570,7 +640,7 @@ describe("Where messages live", () => {
     "deploys a TOML config as it is, since it reads only JSON and JSONC, and says what that leaves to the deployer (%j)",
     (vars) => {
       const file = path.join(dir, "wrangler.toml");
-      writeFileSync(file, 'name = "ember"\n\n[vars]\nSTORAGE_BACKEND = "d1"\n');
+      writeFileSync(file, `name = "ember"\nmain = "${named().main}"\n\n[build]\ncommand = "${named().build.command}"\n` + '\n[vars]\nSTORAGE_BACKEND = "d1"\n');
       const { status, logs } = deploy(EVERY_SECRET, ["--config", file, ...vars]);
       expect(status).toBe(0);
       expect(commands()).toEqual(["secret list", "deploy --secrets-file"]);

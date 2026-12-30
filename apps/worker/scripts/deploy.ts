@@ -322,6 +322,8 @@ const ADOPT_D1 = "EMBER_ADOPT_D1_DATABASE";
 
 /** A wrangler config's settings, as much of them as the deploy reads. */
 interface Settings {
+  main?: unknown;
+  build?: { command?: unknown };
   vars?: Record<string, unknown>;
   d1_databases?: { binding: string; database_name?: string; database_id?: string }[];
   [setting: string]: unknown;
@@ -354,6 +356,34 @@ function settingsOf(file: string): Settings | undefined {
     return undefined;
   }
   return dataOf(readFileSync(file, "utf8")) as Settings;
+}
+
+/** What wrangler.jsonc has wrangler bundle, the Worker's source with the product's name in it, and what writes that first (docs/upstream.md#the-name). */
+const NAMED_MAIN = path.join(ROOT, ".named-source/apps/worker/src/index.ts");
+const NAME_COMMAND = "node --run name-worker";
+
+/**
+ * Stops the deploy where the config `file` bundles the Worker's source as it's written, as one from before
+ * the build named it does: its Worker would call itself Ember beside a web app that doesn't. Of TOML, which
+ * the deploy doesn't read, it looks for the two settings' lines.
+ */
+function refuseUnnamed(file: string, settings: Settings | undefined): void {
+  if (!existsSync(file)) return;
+  const line = (setting: string) => new RegExp(`^\\s*${setting}\\s*=\\s*["']([^"']+)`, "m").exec(readFileSync(file, "utf8"))?.[1];
+  const { main, build } = settings ?? { main: line("main"), build: { command: line("(?:build\\.)?command") } };
+  const wrong = [
+    typeof main === "string" && path.resolve(path.dirname(file), main) === NAMED_MAIN ? "" : `its main ${main === undefined ? "is missing" : `is ${JSON.stringify(main)}`}`,
+    typeof build?.command === "string" && build.command.includes(NAME_COMMAND) ? "" : `its build ${build?.command === undefined ? "is missing" : `runs ${JSON.stringify(build.command)}`}`,
+  ].filter(Boolean);
+  if (wrong.length === 0) return;
+  const config = path.relative(ROOT, file);
+  // As they're written in `file`, whose paths are its folder's.
+  const needed = path.relative(path.dirname(file), NAMED_MAIN).split(path.sep).join("/");
+  throw new Error(
+    `Not deployed: ${config} would put up a Worker that calls itself Ember beside a web app that says Spark, as ${wrong.join(" and ")}. ` +
+      `Copy these two settings into it from Spark's wrangler.jsonc, in place of any main and build it has, and deploy again (docs/upstream.md#the-name):\n\n` +
+      `  "main": ${JSON.stringify(needed)},\n  "build": { "command": ${JSON.stringify(NAME_COMMAND)} },`,
+  );
 }
 
 /** Whether `args` ask wrangler deploy for a dry run, which changes nothing: `--dry-run`, unless they give it as false. */
@@ -488,6 +518,7 @@ async function deploy(args: string[]): Promise<number> {
   const target = targetOptions(args);
   const configFile = configFileOf(args);
   const settings = settingsOf(configFile);
+  refuseUnnamed(configFile, settings);
   const backend = backendOf(settings ?? {}, args);
   const names = secretNames(target);
   const { secrets, setupToken } = await missingSecrets(names);

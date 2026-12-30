@@ -8,7 +8,8 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @ember/worker --filter @ember/web dev",
-    "build": "pnpm -r build",
+    "build": "pnpm -r build && node apps/worker/scripts/check-name.ts",
+    "name-worker": "node apps/worker/scripts/name-worker.ts",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:e2e": "pnpm --filter @ember/e2e test:e2e",

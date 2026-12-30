@@ -358,6 +358,18 @@ describe("updating a copy made with Deploy to Cloudflare", () => {
     expect(show(copy, "update-spark/v0.2.0", "wrangler.jsonc")).toBe(wrangler("my-chat", "my-files", "2026-10-10").trim());
   });
 
+  it("brings the settings that name the Worker as it's built, which the deploy refuses to go without", () => {
+    const repo = ember();
+    const old = wrangler("ember", "ember", "2026-10-10");
+    const withBuild = (text: string) => text.replace('"main": "src/index.ts",', '"main": ".named-source/src/index.ts",\n  "build": { "command": "node --run name-worker" },');
+    commit(repo, "2026-10-11T12:00:00Z", { "wrangler.jsonc": withBuild(old), "apps/worker/package.json": '{ "version": "0.2.1" }\n' });
+    git(repo, ["tag", "v0.2.1"]);
+    const copy = deployedCopy(repo);
+    const { status, output } = update(copy, repo);
+    expect(status, output).toBe(0);
+    expect(show(copy, "update-spark/v0.2.1", "wrangler.jsonc")).toBe(withBuild(wrangler("my-chat", "my-files", "2026-10-10")).trim());
+  });
+
   it("merges settings the copy changed beyond its names", () => {
     const repo = ember();
     const copy = deployedCopy(repo, wrangler("my-chat", "my-files").replace("src/index.ts", "src/ours.ts"));
