@@ -619,16 +619,16 @@ async function readHuddle(request: Request, env: Env, roomId: RoomId, key: strin
 /**
  * `GET /rooms/<room id>/<file's key for the bot>/files/<key>/<signature>/<name>`: one of the room's files,
  * at the address its messages give the bot (`botFileUrl`), served as it is to a browser of someone in the
- * room: an empty 404 unless Ember made the address for a file of the room, 401 unless the key in it opens
- * that file for an active bot, and an empty 404 when the bot isn't in the room.
+ * room: 401 unless the key in it opens that file for an active bot, and an empty 404 when the bot isn't in
+ * the room or Ember didn't make the address. The key is checked first, so without one the answer is the same
+ * whether or not the address is real.
  */
 async function showFile(request: Request, env: Env, roomId: RoomId, botKey: string, key: string, signature: string): Promise<Response> {
   const address = { roomId, key, signature, preview: false };
-  if (!(await isSignedAddress(env.SESSION_SECRET, address))) return head(404);
   const parts = botKeyParts(segmentText(botKey));
   const opens = parts && (await workspace(env).botOpensFile(parts.botId, parts.token, roomId, key));
   if (opens === null) return unknownKey();
-  return opens ? servedFile(request, env, address) : head(404);
+  return opens && (await isSignedAddress(env.SESSION_SECRET, address)) ? servedFile(request, env, address) : head(404);
 }
 
 /** `value` as the bot API writes JSON, answered with `status` as Rack::ETag sends a 200 or 201: with its ETag. */

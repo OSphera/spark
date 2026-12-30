@@ -269,7 +269,7 @@ describe("A personal agent", () => {
     const [, , fileKey] = address.split("/").slice(1) as [string, string, string];
     const guessed = `/rooms/${other}/${fileKey}/files/${elsewhere.url.split("/").slice(3).join("/")}`;
     expect((await seen(null, guessed)).status).toBe(401);
-    expect((await seen(null, address.replace(`/rooms/${room}/`, `/rooms/${other}/`))).status).toBe(404);
+    expect((await seen(null, address.replace(`/rooms/${room}/`, `/rooms/${other}/`))).status).toBe(401);
   });
 
   it("is given its file's address by an edit of its own message too", async () => {
@@ -310,7 +310,7 @@ describe("A chat bot", () => {
     await opensNothingElse(address, bot.key, file);
     const guessed = `/rooms/${other}/${address.split("/")[3]}/files/${elsewhere.url.split("/").slice(3).join("/")}`;
     expect(await statusFor(null, guessed)).toBe(401);
-    expect(await statusFor(null, address.replace(`/rooms/${room}/`, `/rooms/${other}/`))).toBe(404);
+    expect(await statusFor(null, address.replace(`/rooms/${room}/`, `/rooms/${other}/`))).toBe(401);
   });
 
   it("opens the file its webhook is sent, and nothing in another room with that address, until its webhook goes", async () => {
@@ -328,7 +328,7 @@ describe("A chat bot", () => {
     await opensNothingElse(path, bot.key, file);
 
     const other = (await createRoom("Elsewhere", { closedTo: [administrator.user.id, bot.id], as: administrator })).id;
-    expect(await statusFor(null, path.replace(`/rooms/${room}/`, `/rooms/${other}/`))).toBe(404);
+    expect(await statusFor(null, path.replace(`/rooms/${room}/`, `/rooms/${other}/`))).toBe(401);
     const elsewhere = await picture(administrator, other);
     expect(await statusFor(null, `/rooms/${other}/${path.split("/")[3]}/files/${elsewhere.url.split("/").slice(3).join("/")}`)).toBe(401);
 
