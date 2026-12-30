@@ -2308,7 +2308,7 @@ describe("Start a conversation with everyone when someone joins (setting)", () =
     const { onAccountChanged, user } = showPage();
     const welcome = await screen.findByRole("switch", { name: NAME });
     expect(welcome).toBeChecked();
-    expect(welcome).toHaveAccessibleDescription("Best for small groups. Turn it off when many people will join.");
+    expect(welcome).toHaveAccessibleDescription("Best for small groups. Turn it off when many people will join. A change only affects people who join after it.");
 
     await user.click(welcome);
     await waitFor(() => expect(onAccountChanged).toHaveBeenLastCalledWith(off));
