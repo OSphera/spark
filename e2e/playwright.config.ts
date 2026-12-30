@@ -24,6 +24,9 @@ import type { MobileOptions } from "./tests/mobile/fixtures";
 const port = Number(process.env.E2E_PORT ?? 8788);
 const baseURL = `http://127.0.0.1:${port}`;
 
+/** Builds the app with the name its source has, which these tests expect (docs/upstream.md#the-name). */
+const AS_WRITTEN = { SPARK_PRODUCT_NAME: "Ember" };
+
 export default defineConfig<MobileOptions>({
   testDir: "./tests",
   fullyParallel: true,
@@ -59,7 +62,7 @@ export default defineConfig<MobileOptions>({
       ].join(" && "),
       cwd: path.resolve(import.meta.dirname, ".."),
       url: `${baseURL}/api/health`,
-      env: { WRANGLER_SEND_METRICS: "false" },
+      env: { WRANGLER_SEND_METRICS: "false", ...AS_WRITTEN },
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
@@ -86,7 +89,7 @@ export default defineConfig<MobileOptions>({
       cwd: path.resolve(import.meta.dirname, ".."),
       url: `https://127.0.0.1:${SETTINGS_SERVER_PORT}/api/health`,
       ignoreHTTPSErrors: true,
-      env: { WRANGLER_SEND_METRICS: "false" },
+      env: { WRANGLER_SEND_METRICS: "false", ...AS_WRITTEN },
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },

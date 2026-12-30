@@ -52,6 +52,7 @@ function configFor(storage: Storage, assetsDir: string) {
   return {
     ...config,
     main: path.resolve(repoRoot, config.main!),
+    build: { ...config.build, cwd: repoRoot },
     assets: { ...config.assets, directory: assetsDir },
     vars: { ...config.vars, STORAGE_BACKEND: storage },
     d1_databases:
