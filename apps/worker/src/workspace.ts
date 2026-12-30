@@ -756,6 +756,8 @@ export interface AgentTrialAccess {
 export interface BotKeyAccess extends BotAccess {
   customDomain: string | null;
   takesClicks: boolean;
+  /** Whether it's a personal agent, the addresses of whose files are made from its key's digest (`botFileTokenOf`). */
+  personal: boolean;
 }
 
 /**
@@ -6033,7 +6035,7 @@ export class Workspace extends DurableObject<Env> {
     const authorizedAt = Date.now();
     const [found, account] = await Promise.all([this.store.activeBotKey(botId, roomId), this.joinableAccount()]);
     if (!found || !((await this.isOwnBotKey(token, found)) || (await this.isWebhookToken(token, roomId, found)))) return null;
-    return found.member ? { bot: found.bot, authorizedAt, customDomain: account?.customDomain ?? null, takesClicks: found.webhook !== null } : "not found";
+    return found.member ? { bot: found.bot, authorizedAt, customDomain: account?.customDomain ?? null, takesClicks: found.webhook !== null, personal: found.personal !== null } : "not found";
   }
 
   /** Whether `token` is the one a delivery to the webhook of the bot `found` gives it in room `roomId`, as the webhook is now. */
@@ -6046,14 +6048,16 @@ export class Workspace extends DurableObject<Env> {
    * place: true when the token is the one `botFileTokenOf` makes of the file from the bot's token now, or
    * from the one its webhook's deliveries give it in the room now, and it's in the room, false when it
    * isn't in the room, and null when the token is neither, so a file's address stops working with the
-   * key it was given with.
+   * key it was given with. A personal agent's is made from the digest Ember keeps of its token, so it
+   * stops with a new key, and once the agent is turned off, and while `activeBotKey` doesn't find it:
+   * while its person is suspended, or held by the single sign-on provider's refusal.
    */
   async botOpensFile(botId: UserId, fileToken: string, roomId: RoomId, fileKey: string): Promise<boolean | null> {
     const found = await this.store.activeBotKey(botId, roomId);
     if (!found) return null;
     const secret = this.env.SESSION_SECRET;
-    const { token, webhook } = found;
-    const tokens = [token, webhook && (await webhookTokenOf(secret, roomId, botId, { token, ...webhook }))];
+    const { token, webhook, personal } = found;
+    const tokens = [personal ? personal.digest : token, webhook && (await webhookTokenOf(secret, roomId, botId, { token, ...webhook }))];
     for (const given of tokens) {
       if (given && isBotToken(fileToken, await botFileTokenOf(secret, roomId, fileKey, botId, given))) return found.member;
     }

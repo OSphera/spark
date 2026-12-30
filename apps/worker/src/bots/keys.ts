@@ -2,6 +2,7 @@ import type { RoomId, UserId } from "@ember/protocol";
 import { toHex } from "../encoding";
 import { hmacKey } from "../hmac";
 import { alphanumeric } from "../ids";
+import { agentKeyDigest } from "./personal-agent-keys";
 
 // Bots' keys, and the ones their webhooks' deliveries carry in their stead.
 
@@ -73,7 +74,8 @@ export async function webhookTokenOf(secret: string, roomId: RoomId, botId: User
  * where it reads the room with the token `token`, its own or its webhook's there: the first 16 bytes of
  * an HMAC under `secret` of the room, the file, the bot and that token, in hex, as a webhook's is. It
  * opens that file alone, and only while that token opens the room, so a file's address that the bot
- * passes on gives nobody its key.
+ * passes on gives nobody its key. For a personal agent, of whose token Ember keeps only the digest,
+ * `token` is that digest (personal-agent-keys.ts), which a new key changes and turning it off forgets.
  */
 export async function botFileTokenOf(secret: string, roomId: RoomId, fileKey: string, botId: UserId, token: string): Promise<string> {
   const signed = await crypto.subtle.sign("HMAC", await hmacKey(secret), encoder.encode(JSON.stringify(["file", roomId, fileKey, botId, token])));
@@ -82,10 +84,13 @@ export async function botFileTokenOf(secret: string, roomId: RoomId, fileKey: st
 
 /**
  * What stands in the key's place in the address of file `fileKey` of room `roomId` given to the bot that
- * reads the room with the key `key`: the bot's id, then `botFileTokenOf` the key's token. A key without
- * a token, which opens nothing, stays as it is.
+ * reads the room with the key `key`: the bot's id, then `botFileTokenOf` the key's token, or of its
+ * digest for a personal agent's key, as `personal` says it is. A key without a token, which opens
+ * nothing, stays as it is.
  */
-export async function botFileKeyOf(secret: string, roomId: RoomId, fileKey: string, key: string): Promise<string> {
+export async function botFileKeyOf(secret: string, roomId: RoomId, fileKey: string, key: string, personal = false): Promise<string> {
   const parts = botKeyParts(key);
-  return parts ? botKeyOf(parts.botId, await botFileTokenOf(secret, roomId, fileKey, parts.botId, parts.token)) : key;
+  if (!parts) return key;
+  const { botId, token } = parts;
+  return botKeyOf(botId, await botFileTokenOf(secret, roomId, fileKey, botId, personal ? await agentKeyDigest(botId, token, secret) : token));
 }

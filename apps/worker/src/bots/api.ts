@@ -381,8 +381,8 @@ async function updateFileMessage(request: Request, env: Env, roomId: RoomId, key
 }
 
 /** `message` as the list writes it for the bot whose key is `key`, answered as `render :show` does. */
-async function renderedMessage(request: Request, env: Env, key: string, { customDomain }: BotKeyAccess, message: Message): Promise<Response> {
-  const [json] = await messagesJson(env, originFor(request, customDomain), key, [message]);
+async function renderedMessage(request: Request, env: Env, key: string, access: BotKeyAccess, message: Message): Promise<Response> {
+  const [json] = await messagesJson(env, originFor(request, access.customDomain), key, access, [message]);
   return rendered(json, 200);
 }
 
@@ -560,7 +560,7 @@ async function listMessages(request: Request, env: Env, roomId: RoomId, key: str
   if (!page) return exception(404);
 
   const origin = originFor(request, access.customDomain);
-  const body = railsJson(await messagesJson(env, origin, key, page.messages.filter((message) => !message.deleted)));
+  const body = railsJson(await messagesJson(env, origin, key, access, page.messages.filter((message) => !message.deleted)));
   const etag = await etagOf(body);
   const headers = new Headers({ "X-Total-Count": String(page.total), ETag: etag, "Cache-Control": REVALIDATE });
   const next = nextPage(page, cursor);
@@ -580,7 +580,7 @@ async function listThread(request: Request, env: Env, roomId: RoomId, key: strin
   const messages = await env.CHAT_ROOM.getByName(roomId).botThread(roomId, parentId);
   if (!messages) return exception(404);
   const origin = originFor(request, access.customDomain);
-  const body = railsJson(await messagesJson(env, origin, key, messages.filter((message) => !message.deleted)));
+  const body = railsJson(await messagesJson(env, origin, key, access, messages.filter((message) => !message.deleted)));
   const etag = await etagOf(body);
   const headers = new Headers({ ETag: etag, "Cache-Control": REVALIDATE });
   if (isFresh(request, etag)) return new Response(null, { status: 304, headers });
@@ -657,7 +657,7 @@ function nextPage({ messages, hasMore, hasNewer }: BotPage, { after }: PageCurso
  * `key`, and a message an AI app sent as its creator with the app's name after them, both of which
  * Campfire leaves out.
  */
-async function messagesJson(env: Env, origin: string, key: string, messages: Message[]) {
+async function messagesJson(env: Env, origin: string, key: string, { personal }: Pick<BotKeyAccess, "personal">, messages: Message[]) {
   const writers = await peopleJson(env, origin, messages.map(({ creator }) => creator.id));
   return Promise.all(
     messages.map(async (message) => ({
@@ -666,7 +666,7 @@ async function messagesJson(env: Env, origin: string, key: string, messages: Mes
       // `message.body.to_s`, in Ember's layout for rich text, with mentions and link previews as they're
       // stored, or nothing for a file message, which has no rich text.
       body: { plain_text: message.plainText, html: message.body === "" ? "" : `<div class="lexxy-content">\n  ${message.body}\n</div>\n` },
-      ...(message.attachment && { attachment: await attachmentJson(env, origin, key, message.attachment) }),
+      ...(message.attachment && { attachment: await attachmentJson(env, origin, key, personal, message.attachment) }),
       // Nobody is ever deleted, so everyone who wrote a message is there.
       creator: writers.get(message.creator.id)!,
       ...(message.sentVia !== undefined && { sent_via: message.sentVia }),
@@ -680,13 +680,14 @@ async function messagesJson(env: Env, origin: string, key: string, messages: Mes
 /**
  * A message's file as Active Storage names a blob's columns, at the address on `origin` that opens it for
  * the bot that reads its room with the key `key` (`botFileUrl`), since a file opens only for someone in
- * its room, which holds a key for that file alone, so the answer holds none of the bot's.
+ * its room, which holds a key for that file alone, so the answer holds none of the bot's. `personal`
+ * says the bot is a personal agent.
  */
-const attachmentJson = async (env: Env, origin: string, key: string, { name, contentType, byteSize, url }: StoredFile) => ({
+const attachmentJson = async (env: Env, origin: string, key: string, personal: boolean, { name, contentType, byteSize, url }: StoredFile) => ({
   filename: name,
   content_type: contentType,
   byte_size: byteSize,
-  url: `${origin}${await botFileUrl(env.SESSION_SECRET, url, segmentText(key))}`,
+  url: `${origin}${await botFileUrl(env.SESSION_SECRET, url, segmentText(key), personal)}`,
 });
 
 /**

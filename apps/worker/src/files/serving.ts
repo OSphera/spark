@@ -63,8 +63,8 @@ export function fileAddressOf(pathname: string): FileAddress | null {
 export const isSignedAddress = async (secret: string, { roomId, key, signature }: FileAddress) =>
   isRoomId(roomId) && KEY.test(key) && (await isFileSignature(secret, roomId, key, signature));
 
-/** `head :not_found`: an empty answer, as HTML. */
-const notFound = () => new Response(null, { status: 404, headers: { "Content-Type": "text/html" } });
+/** `head :not_found`: an empty answer, as HTML, the same whether there's no such file or it isn't for whoever asks. */
+const notFound = () => new Response(null, { status: 404, headers: { "Content-Type": "text/html", Vary: "Cookie" } });
 
 /** Whether R2 sent the file's bytes along with what it knows of it. */
 export const hasBody = (object: R2Object): object is R2ObjectBody => "body" in object;
@@ -87,7 +87,7 @@ export async function serveFile(request: Request, env: Env, address: FileAddress
   if (inRoom === null) return signInFirst(request);
   if (!inRoom) return notFound();
   const served = await servedFile(request, env, address);
-  served.headers.append("Vary", "Cookie");
+  served.headers.set("Vary", "Cookie");
   return served;
 }
 

@@ -68,9 +68,9 @@ const FILE_URL = /^\/files\/([^/]+)\/([^/]+)\/(.+)$/s;
  * addresses: the room's address for bots, with a key that opens that file alone in the bot's key's place
  * (`botFileKeyOf`), then `/files/` and the rest of the file's address, as
  * `/rooms/<room id>/<file's key for the bot>/files/<key>/<signature>/<name>` (bots/api.ts), so that a
- * file's address the bot passes on gives nobody its key.
+ * file's address the bot passes on gives nobody its key. `personal` says the key is a personal agent's.
  */
-export async function botFileUrl(secret: string, url: string, key: string): Promise<string> {
+export async function botFileUrl(secret: string, url: string, key: string, personal = false): Promise<string> {
   const [, roomId, fileKey, rest] = FILE_URL.exec(url)!;
-  return `/rooms/${roomId}/${await botFileKeyOf(secret, roomId!, fileKey!, key)}/files/${fileKey}/${rest}`;
+  return `/rooms/${roomId}/${await botFileKeyOf(secret, roomId!, fileKey!, key, personal)}/files/${fileKey}/${rest}`;
 }
