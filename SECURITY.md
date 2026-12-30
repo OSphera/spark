@@ -23,7 +23,7 @@ keep it between us.
   says.
 - The self-hosting guide's
   [security notes](https://github.com/NYLLON-SOFTWARE/ember-cloudflare/blob/main/docs/self-hosting.md#security-notes)
-  describe what Ember does on purpose, such as file addresses that never expire and the sign-in links
+  describe what Ember does on purpose, such as the addresses that open a file for a bot without its key and the sign-in links
   administrators can make for anyone. What they describe isn't a vulnerability, though a way around
   it is.
 - A hole in Cloudflare's platform itself, rather than in Ember, goes to

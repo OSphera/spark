@@ -653,7 +653,8 @@ app that sent it as its author, if one did, or `captions` for what its author sa
 `first_reading` (for that, its words as they first read, where `text` is a second reading that differs), `boosts` (each with its `id`,
 `content`, `by` and `created_at`) and `attachment` (`name`, `content_type`, `byte_size` and `url`, for
 a file message). Deleted messages aren't in it, nor is a message kept only for its thread's replies.
-A file's `url` opens the file for whoever has it, as a file's links in the room do.
+A file's `url` opens the file only for someone signed in who's in the room, as a file's links in the
+room do, so whoever reads the download anywhere else, a script too, needs that person's session to fetch it.
 
 Only a member of the room can download it. An administrator who isn't in a room gets what anyone
 outside it does, a 404, and a guest is refused. Each person can start 6 downloads an hour. An
@@ -1151,11 +1152,15 @@ What a self-hoster should know, beyond keeping the setup password and link to th
 - A file and its preview open only for someone signed in who's in the file's room, as Slack's do:
   anyone else is sent to sign in, or finds nothing there, and a link taken elsewhere opens for nobody
   else. A browser keeps a copy for up to an hour, for its own session alone, so someone taken out of a
-  room can still see a file their browser kept until then. Addresses from before this release, of the
+  room can still see a file their browser kept until then. Signing out also asks the browser to drop what
+  it kept of the site, for the next person at a shared computer, which Chrome does. Addresses from before this release, of the
   form `/files/<key>/<signature>/<name>`, open nothing. A bot, which has no session, is given its rooms'
   files at addresses of their own, with the messages its webhook is sent and those the bot API
   answers, each with a key that opens that file alone, for as long as the bot's key, or its webhook's
-  in the room, would open the room, so an address the bot passes on gives nobody its key.
+  in the room, would open the room, so an address the bot passes on gives nobody its key, though it
+  opens that one file for them until then. A person's own agent's is made from the digest of its key,
+  which is all Spark keeps of it, so it stops working as the key does: with a new key, once the agent is
+  turned off or out of the room, and while its person is suspended or held by single sign-on.
 - A bot's webhook payload carries a key of the webhook's own, never the bot's. It posts and reads as
   the bot in the message's room alone, and stops working once the webhook's URL changes or it's
   removed, or the bot's key is reset, so a server Ember no longer delivers to can't go on posting as
