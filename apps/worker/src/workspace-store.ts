@@ -286,6 +286,7 @@ export type AccountChange = Partial<
     | "huddleScreens"
     | "huddleVideo"
     | "groupingMinutes"
+    | "welcomeConversations"
     | "customDomain"
     | "otherAddresses"
     | "joinLink"
@@ -1425,6 +1426,9 @@ const huddleVideoIn = (settings: Record<string, unknown> | null): HuddleVideoQua
 
 /** Spark: how far apart their messages may be to group, which they keep as `grouping_minutes`: the default until Message grouping stores one. */
 const groupingMinutesIn = (settings: Record<string, unknown> | null): GroupingMinutes => (isGroupingMinutes(settings?.grouping_minutes) ? settings.grouping_minutes : DEFAULT_GROUPING_MINUTES);
+
+/** Spark: whether someone who joins gets a DM with everyone here, which they keep as `welcome_conversations`: until an administrator turns it off. */
+const welcomesWithConversations = (settings: Record<string, unknown> | null) => settings?.welcome_conversations !== false;
 
 /**
  * How Ember AI asks AI Gateway, which the account's settings keep as `assistant`, `{ account_id,
@@ -2618,6 +2622,7 @@ const SET_HUDDLE_CAMERAS = setSetting("huddle_cameras");
 const SET_HUDDLE_SCREENS = setSetting("huddle_screens");
 const SET_HUDDLE_VIDEO = setSetting("huddle_video");
 const SET_GROUPING_MINUTES = setSetting("grouping_minutes");
+const SET_WELCOME_CONVERSATIONS = setSetting("welcome_conversations");
 const SET_CUSTOM_DOMAIN = setSetting("custom_domain");
 const SET_JOIN_LINK = setSetting("join_link");
 const SET_OPEN_SIGN_UP = setSetting("open_sign_up");
@@ -3865,6 +3870,7 @@ export class WorkspaceStore {
       huddleScreens: sharesHuddleScreens(settings),
       huddleVideo: huddleVideoIn(settings),
       groupingMinutes: groupingMinutesIn(settings),
+      welcomeConversations: welcomesWithConversations(settings),
       customDomain: customDomainIn(settings),
       joinLink: joinsWithLinkIn(settings),
       openSignUp: signsUpOpenlyIn(settings),
@@ -3909,6 +3915,7 @@ export class WorkspaceStore {
       huddleScreens,
       huddleVideo,
       groupingMinutes,
+      welcomeConversations,
       customDomain,
       otherAddresses,
       joinLink,
@@ -3938,6 +3945,7 @@ export class WorkspaceStore {
       ...(huddleScreens === undefined ? [] : [statement(SET_HUDDLE_SCREENS, JSON.stringify(huddleScreens), now)]),
       ...(huddleVideo === undefined ? [] : [statement(SET_HUDDLE_VIDEO, JSON.stringify(huddleVideo), now)]),
       ...(groupingMinutes === undefined ? [] : [statement(SET_GROUPING_MINUTES, JSON.stringify(groupingMinutes), now)]),
+      ...(welcomeConversations === undefined ? [] : [statement(SET_WELCOME_CONVERSATIONS, JSON.stringify(welcomeConversations), now)]),
       ...(customDomain === undefined ? [] : [statement(SET_CUSTOM_DOMAIN, JSON.stringify(customDomain), now)]),
       ...(otherAddresses === undefined ? [] : [statement(REMEMBER_OTHER_ADDRESSES, JSON.stringify(otherAddresses))]),
       ...(joinLink === undefined ? [] : [statement(SET_JOIN_LINK, JSON.stringify(joinLink), now)]),

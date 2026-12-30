@@ -415,7 +415,8 @@ names through.
 Someone who signs in with the provider signs in as the person their account there is linked to, or
 else joins as a new member, in every open room, named as the provider names them, passing over a
 name with a word Blocked words keeps out, with a username made from it. Someone new comes to the
-welcome page first, where both are theirs to change, and everyone here gets a DM welcoming them.
+welcome page first, where both are theirs to change, and everyone here gets a DM welcoming them,
+unless an administrator has turned off Start a conversation with everyone when someone joins.
 Accounts are linked by the issuer and the account's subject there, and by nothing else, so keep the
 issuer once people have signed in: at another issuer, even the same provider's at a new domain,
 everyone would be someone new. Spark never links an account by email address, nor connects one to

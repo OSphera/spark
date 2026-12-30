@@ -61,6 +61,7 @@ import { SsoSetup } from "./sso-setup";
 import { TurnstileSettings } from "./turnstile-settings";
 import { TurnstileSetup } from "./turnstile-setup";
 import { HowPeopleJoin, WaysToJoin } from "./ways-to-join";
+import { WelcomeConversationsRow } from "./welcome-conversations-settings";
 
 /** The settings Room order and permissions' switches keep to administrators. */
 type Restriction = "restrictRoomCreation" | "restrictChannelMentions" | "restrictEveryoneMention";
@@ -578,6 +579,7 @@ export function WorkspaceSettingsPage({
                   <Switch checked={restricting[setting] ?? account[setting]} onCheckedChange={(restrict) => switchRestriction(setting, restrict)} aria-label={label} />
                 </div>
               ))}
+              <WelcomeConversationsRow saveSwitch={saveSwitch} />
             </div>
             {sharedRooms && (
               <RoomOrder

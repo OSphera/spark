@@ -33,7 +33,7 @@ import { toBase64url } from "../src/encoding";
 import { forgetProviders } from "../src/oidc";
 import { SSO_GIVE_UP_MS, type Workspace } from "../src/workspace";
 import type { WorkspaceStore } from "../src/workspace-store";
-import { api, apiWith, cookieOf, freshDeploy, origin, recordedImage, shown, upload, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
+import { api, apiWith, cookieOf, freshDeploy, openWorkspaceSocket, origin, recordedImage, shown, upload, withWorkspaceEnv, workspaceSql, workspaceStub, type Session } from "./support";
 
 // Single sign-on against a fake OpenID Connect provider, which signs its tokens with keys made for the
 // suite, as Zitadel, Keycloak or any other provider would.
@@ -510,6 +510,21 @@ describe("Sign in with SSO", () => {
     const me = await signedInAs(await signInWithSso(katherine));
     const { rooms } = (await (await api("/api/sidebar", { headers: as(administrator) })).json()) as Sidebar;
     expect(rooms.find((room) => room.kind === "direct")).toMatchObject({ joined: { userId: me.id }, members: expect.arrayContaining([{ id: me.id, name: "Katherine Johnson" }]) });
+  });
+
+  it("starts no DM with someone new while Start a conversation with everyone when someone joins is off", async () => {
+    const administrator = await setUpWithSso();
+    await turn(administrator, { welcomeConversations: false });
+    const socket = await openWorkspaceSocket(administrator);
+    await signedInAs(await signInWithSso(katherine));
+    expect(await count("rooms WHERE kind = 'direct'")).toBe(0);
+    // What the administrator's tab hears next after them is the next change, with no DM between.
+    await turn(administrator, { welcomeConversations: true });
+    const heard: string[] = [];
+    do heard.push((await socket.next()).type);
+    while (heard.at(-1) !== "account.updated");
+    expect(heard).toContain("user.updated");
+    expect(heard).not.toContain("room.saved");
   });
 
   it("passes over a name with a word Blocked words keeps out, going by the next one the provider gives", async () => {

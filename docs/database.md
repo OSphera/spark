@@ -578,6 +578,8 @@ Objects, D1 or speed call for something else.
   so its timeline opens with their having joined. The batch that adds them adds the DMs and puts both
   people in each from one JSON list read with `json_each`, so it binds the same few values however
   many people there are, though it writes a room and two memberships, and their indexes, for each.
+  In Spark an administrator can turn this off, which `accounts.settings` keeps as
+  `welcome_conversations`, and then the list is empty.
 - **A DM's place is the time of its latest message, which the Workspace writes as it applies it.**
   The Workspace keeps when a DM's latest message came in `rooms.last_message_at` (workspace
   migration 0017), set by the statement that records the events a room sent (`applied_seq`, below)

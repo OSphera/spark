@@ -723,6 +723,8 @@ export interface Account {
   huddleVideo: HuddleVideoQuality;
   /** Spark: how many minutes apart someone's messages may be to show as one, as Message grouping says, or absent for `DEFAULT_GROUPING_MINUTES` (grouping.ts). */
   groupingMinutes?: GroupingMinutes;
+  /** Spark: false once an administrator has it that nobody who joins gets a DM with everyone here, or absent while they do. */
+  welcomeConversations?: boolean;
 }
 
 /** What `GET /api/account` answers for workspace settings. */
@@ -982,6 +984,7 @@ export interface AccountSettings {
   openSignUp?: boolean;
   ssoJoin?: boolean;
   emailDomainSignUp?: boolean;
+  welcomeConversations?: boolean;
 }
 
 /** Whether the join link lets people in: its switch is on. */
@@ -2504,6 +2507,7 @@ const SETTING_NAMES: Record<keyof AccountSettings, string> = {
   ssoJoin: "Single sign-on",
 
   emailDomainSignUp: "Email domain",
+  welcomeConversations: "Start a conversation with everyone when someone joins",
 };
 
 /**

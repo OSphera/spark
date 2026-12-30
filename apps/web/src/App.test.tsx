@@ -755,6 +755,22 @@ describe("Custom CSS", () => {
   });
 });
 
+describe("Start a conversation with everyone when someone joins (setting)", () => {
+  it("moves its switch in workspace settings as the workspace socket says it goes off and on", async () => {
+    WorkspaceSocket.all = [];
+    vi.stubGlobal("WebSocket", WorkspaceSocket);
+    history.replaceState(null, "", "/account/edit#channel-settings");
+    serve({ signedIn: true });
+    render(<App />);
+    const welcome = await screen.findByRole("switch", { name: "Start a conversation with everyone when someone joins" });
+    expect(welcome).toBeChecked();
+    act(() => WorkspaceSocket.all[0]!.receive({ type: "account.updated", account: { ...EMBER, welcomeConversations: false } }));
+    expect(welcome).not.toBeChecked();
+    act(() => WorkspaceSocket.all[0]!.receive({ type: "account.updated", account: EMBER }));
+    expect(welcome).toBeChecked();
+  });
+});
+
 describe("Huddles", () => {
   const huddleButton = () => screen.queryByRole("button", { name: "Start huddle" });
 
