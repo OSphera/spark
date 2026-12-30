@@ -3,7 +3,9 @@
   // Kept at the root, beside the workspace, so Deploy to Cloudflare finds it: the button renames the
   // Worker and the bucket here for each deployer.
   "name": "ember",
-  "main": "apps/worker/src/index.ts",
+  // apps/worker/src/index.ts, with the product's name in what it says, which the build writes first (docs/upstream.md#the-name).
+  "main": ".named-source/apps/worker/src/index.ts",
+  "build": { "command": "node --run name-worker", "watch_dir": ["apps/worker/src", "apps/web/public", "packages/protocol/src", "packages/richtext/src"] },
   "compatibility_date": "2026-10-01",
   // Link previews fetch pages people name: this sends those fetches out over the public Internet even
   // when they name a host in this Worker's own zone, rather than straight to its origin. nodejs_compat

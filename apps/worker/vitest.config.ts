@@ -20,6 +20,8 @@ const backend = (name: "do-sqlite" | "d1") => ({
   test: { name, include: ["test/**/*.test.ts"], setupFiles: ["./test/waits.ts", ...(name === "d1" ? ["./test/apply-migrations.ts"] : [])], testTimeout: TEST_TIMEOUT_MS },
   plugins: [
     cloudflareTest({
+      // The source as it's written, rather than with the product's name in it (scripts/name-worker.ts).
+      main: "./src/index.ts",
       wrangler: { configPath: "../../wrangler.jsonc" },
       miniflare: {
         bindings: {

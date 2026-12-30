@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { CAPTION_PATHS, captionFilesKept, fetchCaptionFiles, servedCaptionFile } from "./caption-files.ts";
+import { productNameFrom, renamedFile } from "../worker/scripts/product-name.ts";
 import { APP_VERSION_PATH, assetsInHtml, type AppVersion } from "./src/lib/updates.ts";
 
 /**
@@ -166,8 +167,37 @@ function appVersion(): Plugin {
   };
 }
 
+/**
+ * Writes the product's name where the source has Ember's (../worker/scripts/product-name.ts): in the app's
+ * scripts, its page, and the public files people see. The tests run on the source as it's written.
+ */
+function productName(): Plugin {
+  const name = productNameFrom(process.env);
+  const publicDir = path.resolve(import.meta.dirname, "public");
+  return {
+    name: "spark-product-name",
+    enforce: "pre",
+    apply: () => !process.env.VITEST,
+    transform(code, id) {
+      const file = id.split("?")[0]!;
+      if (file.includes("/node_modules/") || !/\.[jt]sx?$/.test(file)) return;
+      const named = renamedFile(file, code, name);
+      // No lines move, so the source's own positions still find it.
+      if (named !== code) return { code: named, map: null };
+    },
+    transformIndexHtml: { order: "pre", handler: (html) => renamedFile("index.html", html, name) },
+    writeBundle({ dir }) {
+      for (const file of readdirSync(publicDir, { recursive: true, encoding: "utf8" }).filter((file) => /\.(html|svg|js)$/.test(file))) {
+        const text = readFileSync(path.join(publicDir, file), "utf8");
+        const named = renamedFile(file, text, name);
+        if (named !== text) writeFileSync(path.join(dir!, file), named);
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), roomIcons(), emojiData(), captions(), oneAppScript(), appVersion()],
+  plugins: [productName(), react(), tailwindcss(), roomIcons(), emojiData(), captions(), oneAppScript(), appVersion()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
@@ -176,7 +206,7 @@ export default defineConfig({
     },
   },
   // The captions' worker is a module, which imports the library it runs from this origin (huddle-captions.ts).
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [productName()] },
   build: {
     // Browsers without modulepreload still load everything; they just don't fetch it early.
     modulePreload: { polyfill: false },

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler dev -c ../../wrangler.jsonc --persist-to .wrangler/state --var SESSION_SECRET:local-dev-only --var EMBER_GUEST_SIGN_IN:true",
     "build": "wrangler deploy -c ../../wrangler.jsonc --dry-run --outdir dist",
+    "name-worker": "node scripts/name-worker.ts",
     "typecheck": "tsc -p . && tsc -p scripts && tsc -p scripts/tsconfig.test.json",
     "test": "vitest run",
     "cf-typegen": "wrangler types -c ../../wrangler.jsonc --include-runtime false",
